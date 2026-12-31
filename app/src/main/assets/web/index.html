@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>نبض المعركة — Battle Pulse 3D</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="theme-dark">
+  <div id="game-root">
+    <!-- 3D WebGL Canvas Container -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Damage / Low HP Vignette & Sniper Scope -->
+    <div id="damage-vignette" class="hidden"></div>
+    <div id="headshot-flash" class="hidden"></div>
+    <div id="scope-overlay" class="hidden">
+      <div class="scope-ring">
+        <div class="scope-h"></div>
+        <div class="scope-v"></div>
+        <div class="scope-dot"></div>
+      </div>
+    </div>
+
+    <!-- Loading / WebGL Status -->
+    <div id="loading-overlay">
+      <div class="loader-card">
+        <div class="pulse-ring"></div>
+        <h1 id="loading-title">نبض المعركة</h1>
+        <p id="loading-subtitle">جارٍ تحميل محرك 3D والخريطة...</p>
+        <div class="loader-bar"><div id="loader-fill"></div></div>
+        <p id="loading-error" class="hidden error-text"></p>
+      </div>
+    </div>
+
+    <!-- HUD Overlay (visible during gameplay) -->
+    <div id="hud" class="hidden">
+      <!-- Top Bar: Scoreboard, Timer, Connection, Pause -->
+      <div class="hud-top">
+        <div class="hud-pill hud-score">
+          <span class="team-blue-score" id="score-blue">0</span>
+          <span class="score-cap">/<span class="score-target-val">35</span></span>
+          <span class="score-sep">:</span>
+          <span class="match-timer" id="match-timer">05:00</span>
+          <span class="score-sep">:</span>
+          <span class="team-red-score" id="score-red">0</span>
+          <span class="score-cap">/<span class="score-target-val">35</span></span>
+        </div>
+
+        <div class="hud-top-actions">
+          <div class="hud-pill conn-pill" id="conn-indicator">
+            <span class="conn-dot"></span>
+            <span id="conn-text">محلي</span>
+          </div>
+          <button id="btn-camera" class="hud-icon-btn camera-pill-btn" title="FPS / TPP">FPS</button>
+          <button id="btn-scoreboard" class="hud-icon-btn" title="Scoreboard">☰</button>
+          <button id="btn-pause" class="hud-icon-btn" title="Pause">❚❚</button>
+        </div>
+      </div>
+
+      <!-- Objective Status Banner (CTF / Defuse / Survival Wave) -->
+      <div id="objective-banner" class="hud-pill hidden"></div>
+
+      <!-- Kill Feed -->
+      <div id="kill-feed"></div>
+
+      <!-- Mini-Map -->
+      <div class="minimap-wrap">
+        <canvas id="minimap-canvas" width="116" height="116"></canvas>
+        <span class="minimap-label" id="minimap-map-name">المدينة</span>
+      </div>
+
+      <!-- Crosshair + Hit Marker -->
+      <div id="crosshair">
+        <span class="ch-line ch-top"></span>
+        <span class="ch-line ch-bottom"></span>
+        <span class="ch-line ch-left"></span>
+        <span class="ch-line ch-right"></span>
+        <span class="ch-dot"></span>
+        <div id="hit-marker" class="hidden">
+          <span class="hm-x hm-1"></span>
+          <span class="hm-x hm-2"></span>
+        </div>
+      </div>
+
+      <!-- Center Reload / Interact Hint -->
+      <div id="center-prompt" class="hidden"></div>
+
+      <!-- Bottom Left: HP / Armor / Wave / Player Char -->
+      <div class="hud-bottom-left">
+        <div class="hud-card vitals-card">
+          <div class="vital-row">
+            <span class="vital-label" id="lbl-hp">HP</span>
+            <span class="vital-val" id="hp-value">100</span>
+          </div>
+          <div class="bar-track"><div id="hp-bar" class="bar-fill hp-fill" style="width:100%"></div></div>
+          <div class="bar-track armor-track"><div id="armor-bar" class="bar-fill armor-fill" style="width:100%"></div></div>
+          <div class="hud-subrow">
+            <span id="char-badge">مقاتل ماين كرفت</span>
+            <span id="kd-mini">0 / 0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Center: Weapon Slots 1-5 -->
+      <div class="hud-weapon-bar" id="weapon-bar">
+        <button class="weapon-slot active" data-slot="0">1<span>مسدس</span></button>
+        <button class="weapon-slot" data-slot="1">2<span>بندقية</span></button>
+        <button class="weapon-slot" data-slot="2">3<span>رشاش</span></button>
+        <button class="weapon-slot" data-slot="3">4<span>قناصة</span></button>
+        <button class="weapon-slot" data-slot="4">5<span>قاذف</span></button>
+      </div>
+
+      <!-- Bottom Right: Ammo & Grenades -->
+      <div class="hud-bottom-right">
+        <div class="hud-card ammo-card">
+          <div class="ammo-weapon" id="weapon-name">بندقية</div>
+          <div class="ammo-numbers">
+            <span id="ammo-cur">30</span>
+            <span class="ammo-slash">/</span>
+            <span id="ammo-res">120</span>
+          </div>
+          <div class="ammo-extra">
+            <span id="grenade-count">💣 3</span>
+            <span id="attach-badge">OPTIC</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Touch Controls (Mobile / Tablet) -->
+      <div id="touch-controls">
+        <div id="joystick-zone">
+          <div id="joystick-base">
+            <div id="joystick-knob"></div>
+          </div>
+        </div>
+        <div id="aim-zone"></div>
+        <div class="touch-buttons">
+          <button id="btn-fire" class="t-btn t-fire">🔥</button>
+          <button id="btn-ads" class="t-btn t-small t-ads">⊕</button>
+          <button id="btn-jump" class="t-btn t-small t-jump">⤒</button>
+          <button id="btn-crouch" class="t-btn t-small t-crouch">⇣</button>
+          <button id="btn-reload" class="t-btn t-small t-reload">↻</button>
+          <button id="btn-grenade" class="t-btn t-small t-grenade">💣</button>
+          <button id="btn-camera-touch" class="t-btn t-small t-cam">🎥</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause / In-Game Settings / Character Switch / About Modal -->
+    <div id="pause-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="pause-title">نبض المعركة</h2>
+          <button id="btn-resume-x" class="hud-icon-btn">✕</button>
+        </div>
+
+        <div class="modal-actions-grid">
+          <button id="btn-resume" class="primary-btn">متابعة اللعب</button>
+          <button id="btn-restart" class="secondary-btn">إعادة المباراة</button>
+          <button id="btn-switch-char" class="secondary-btn">تبديل الشخصية</button>
+          <button id="btn-exit" class="danger-btn">القائمة الرئيسية</button>
+        </div>
+
+        <div class="modal-section">
+          <label class="ctrl-row">
+            <span id="lbl-lang">اللغة</span>
+            <select id="select-lang">
+              <option value="ar">العربية</option>
+              <option value="en">English</option>
+              <option value="zh">中文</option>
+              <option value="es">Español</option>
+              <option value="ru">Русский</option>
+              <option value="fr">Français</option>
+              <option value="tr">Türkçe</option>
+            </select>
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-quality">الجودة</span>
+            <select id="select-quality">
+              <option value="low">منخفضة</option>
+              <option value="medium">متوسطة</option>
+              <option value="high">عالية</option>
+              <option value="ultra">فائقة</option>
+            </select>
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-camera">المنظور</span>
+            <select id="select-camera">
+              <option value="fps">منظور أول (FPS)</option>
+              <option value="tpp">منظور ثالث (TPP)</option>
+            </select>
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-render-style">عرض الشخصيات</span>
+            <select id="select-render-style">
+              <option value="3d">3D / GLB</option>
+              <option value="2d">2D Sprites</option>
+            </select>
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-target-score">الحد الأقصى للنقاط</span>
+            <select id="select-target-score">
+              <option value="20">20</option>
+              <option value="35" selected>35</option>
+              <option value="50">50</option>
+            </select>
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-bot-diff">صعوبة البوتات</span>
+            <select id="select-bot-diff">
+              <option value="easy">سهل</option>
+              <option value="normal" selected>متوسط</option>
+              <option value="hard">صعب</option>
+              <option value="impossible">مستحيل</option>
+            </select>
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-sens">الحساسية</span>
+            <input id="input-sens" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-autoaim">تصويب تلقائي</span>
+            <input id="toggle-autoaim" type="checkbox" checked />
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-sound">الصوت</span>
+            <input id="toggle-sound" type="checkbox" checked />
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-music">موسيقى حماسية</span>
+            <input id="toggle-music" type="checkbox" />
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-theme">الوضع الداكن</span>
+            <input id="toggle-theme" type="checkbox" checked />
+          </label>
+          <label class="ctrl-row">
+            <span id="lbl-silencer">كاتم صوت / منظار</span>
+            <input id="toggle-silencer" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="modal-section char-quick-section hidden" id="char-picker-panel">
+          <div class="char-quick-grid" id="char-quick-grid"></div>
+          <label class="upload-glb-btn">
+            <span id="lbl-upload-glb">استيراد مجسم (.GLB)</span>
+            <input id="file-glb-input" type="file" accept=".glb,.gltf" hidden />
+          </label>
+        </div>
+
+        <div class="modal-footer-about">
+          <span>صنع بواسطة Mahdi</span> •
+          <a href="https://www.youtube.com/@mhdy_m7006" target="_blank" rel="noopener">YouTube</a> •
+          <button id="btn-who" class="link-btn">من أسسك؟</button>
+          <div id="founder-reply" class="hidden founder-reply">أسسني مهدي.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scoreboard Modal -->
+    <div id="scoreboard-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="sb-title">لوحة النتائج</h2>
+          <button id="btn-sb-close" class="hud-icon-btn">✕</button>
+        </div>
+        <div id="scoreboard-content"></div>
+      </div>
+    </div>
+
+    <!-- Standalone Web Lobby (shown ONLY when opened in a regular browser outside Android native shell) -->
+    <div id="web-lobby" class="modal-backdrop hidden">
+      <div class="modal-card web-lobby-card">
+        <h1 id="wl-title">نبض المعركة — Battle Pulse 3D</h1>
+        <p id="wl-sub">نسخة الويب المستقلة • Three.js + GLTFLoader</p>
+        <div class="wl-grid">
+          <label><span id="wl-map-lbl">الخريطة</span>
+            <select id="wl-map">
+              <option value="city">المدينة (City)</option>
+              <option value="desert">الصحراء (Desert)</option>
+              <option value="factory">المصنع (Factory)</option>
+            </select>
+          </label>
+          <label><span id="wl-mode-lbl">النمط</span>
+            <select id="wl-mode">
+              <option value="deathmatch">قتال الفرق (Deathmatch)</option>
+              <option value="capture">احتلال العلم (CTF)</option>
+              <option value="defuse">تفكيك القنبلة (Defuse)</option>
+              <option value="survival">البقاء (Survival)</option>
+            </select>
+          </label>
+          <label><span id="wl-char-lbl">الشخصية</span>
+            <select id="wl-char">
+              <option value="voxel">مقاتل ماين كرفت (Voxel/GLB)</option>
+              <option value="soldier">الجندي التكتيكي (Soldier)</option>
+              <option value="robot">الأندرويد الآلي (Robot)</option>
+              <option value="striker">المقاتل السريع (Striker)</option>
+              <option value="custom_glb">مجسم GLB مخصص</option>
+            </select>
+          </label>
+          <label><span id="wl-cam-lbl">المنظور</span>
+            <select id="wl-camera">
+              <option value="fps">FPS (منظور أول)</option>
+              <option value="tpp">TPP (منظور ثالث)</option>
+            </select>
+          </label>
+          <label><span id="wl-render-lbl">العرض</span>
+            <select id="wl-render-style">
+              <option value="3d">3D / GLB</option>
+              <option value="2d">2D Sprites</option>
+            </select>
+          </label>
+          <label><span id="wl-quality-lbl">الجودة</span>
+            <select id="wl-quality">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+              <option value="ultra">Ultra</option>
+            </select>
+          </label>
+          <label><span id="wl-target-lbl">الحد الأقصى</span>
+            <select id="wl-target">
+              <option value="20">20</option>
+              <option value="35" selected>35</option>
+              <option value="50">50</option>
+            </select>
+          </label>
+          <label><span id="wl-diff-lbl">الصعوبة</span>
+            <select id="wl-diff">
+              <option value="easy">سهل</option>
+              <option value="normal" selected>متوسط</option>
+              <option value="hard">صعب</option>
+              <option value="impossible">مستحيل</option>
+            </select>
+          </label>
+          <label><span id="wl-bots-lbl">عدد البوتات</span>
+            <select id="wl-bots">
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="7" selected>7</option>
+              <option value="8">8</option>
+              <option value="10">10</option>
+            </select>
+          </label>
+        </div>
+        <label class="upload-glb-btn">
+          <span>استيراد مجسم ماين كرفت (.GLB)</span>
+          <input id="wl-glb-input" type="file" accept=".glb,.gltf" hidden />
+        </label>
+        <button id="wl-start" class="primary-btn">بدء اللعب الآن</button>
+        <div class="modal-footer-about">صنع بواسطة Mahdi • <a href="https://www.youtube.com/@mhdy_m7006" target="_blank" rel="noopener">YouTube</a></div>
+      </div>
+    </div>
+
+    <!-- Match End Overlay -->
+    <div id="result-modal" class="modal-backdrop hidden">
+      <div class="modal-card result-card">
+        <h2 id="result-title">انتهت المعركة!</h2>
+        <div id="result-score" class="result-score">0 - 0</div>
+        <div id="result-stats" class="result-stats"></div>
+        <div class="modal-actions-grid">
+          <button id="btn-result-replay" class="primary-btn">لعب مجدداً</button>
+          <button id="btn-result-exit" class="secondary-btn">القائمة الرئيسية</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./game.js"></script>
+</body>
+</html>

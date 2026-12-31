@@ -1,0 +1,76 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Private player progression, selected character, combat stats, and settings",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Player display name" },
+        "selectedCharacter": { "type": "string", "enum": ["voxel", "soldier", "robot", "striker", "custom_glb"] },
+        "level": { "type": "integer", "description": "Player level starting at 1" },
+        "xp": { "type": "integer", "description": "Total experience points" },
+        "kills": { "type": "integer", "description": "Total eliminations" },
+        "deaths": { "type": "integer", "description": "Total deaths" },
+        "wins": { "type": "integer", "description": "Total match wins" },
+        "matchesPlayed": { "type": "integer", "description": "Total matches played" },
+        "headshots": { "type": "integer", "description": "Total headshot eliminations" },
+        "unlockedWeapons": { "type": "array", "description": "Unlocked weapon IDs (max 10)" },
+        "unlockedCharacters": { "type": "array", "description": "Unlocked character IDs (max 10)" },
+        "language": { "type": "string", "enum": ["ar", "en", "zh", "es", "ru", "fr", "tr"] },
+        "quality": { "type": "string", "enum": ["low", "medium", "high", "ultra"] },
+        "sensitivity": { "type": "number", "description": "Aim sensitivity multiplier" },
+        "autoAim": { "type": "boolean", "description": "Optional auto-aim assist" },
+        "soundEnabled": { "type": "boolean", "description": "Sound effects and music toggle" },
+        "darkTheme": { "type": "boolean", "description": "Dark mode UI preference" },
+        "controlMode": { "type": "string", "enum": ["touch", "keyboard"] },
+        "cameraMode": { "type": "string", "enum": ["fps", "tpp"] },
+        "renderStyle": { "type": "string", "enum": ["3d", "2d"] },
+        "targetScore": { "type": "integer", "description": "Score cap (20, 35, or 50; default 35)" },
+        "botDifficulty": { "type": "string", "enum": ["easy", "normal", "hard", "impossible"] },
+        "botCount": { "type": "integer", "description": "Solo bots count (5-10)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "selectedCharacter", "level", "xp", "kills", "deaths", "wins", "matchesPlayed", "headshots", "unlockedWeapons", "unlockedCharacters", "language", "quality", "sensitivity", "autoAim", "soundEnabled", "darkTheme", "controlMode", "createdAt", "updatedAt"]
+    },
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Real-time 5v5 multiplayer match room (zero bots) with embedded bounded player roster and recent events",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string", "description": "Host Firebase Auth UID" },
+        "hostName": { "type": "string", "description": "Host display name" },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "mapId": { "type": "string", "enum": ["city", "desert", "factory"] },
+        "modeId": { "type": "string", "enum": ["deathmatch", "capture", "defuse"] },
+        "language": { "type": "string", "enum": ["ar", "en", "zh", "es", "ru", "fr", "tr"] },
+        "maxPlayers": { "type": "integer", "description": "Between 2 and 10 real players" },
+        "playerCount": { "type": "integer", "description": "Current player count" },
+        "targetScore": { "type": "integer", "description": "Match score cap (20, 35, or 50; default 35)" },
+        "memberUids": { "type": "array", "description": "Authenticated player UIDs in room (max 10)" },
+        "roster": { "type": "object", "description": "Map of uid -> real-time player state (character, team, pos, rot, hp, kills, deaths, weapon)" },
+        "events": { "type": "array", "description": "Last 12 combat events for killfeed/shots/explosions" },
+        "blueScore": { "type": "integer" },
+        "redScore": { "type": "integer" },
+        "flagOwnerTeam": { "type": "string", "enum": ["none", "blue", "red"] },
+        "bombState": { "type": "string", "enum": ["idle", "planted", "defused", "exploded"] },
+        "timeRemainingSec": { "type": "integer" },
+        "winnerTeam": { "type": "string", "enum": ["none", "blue", "red", "draw"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()" }
+      },
+      "required": ["hostId", "hostName", "status", "mapId", "modeId", "language", "maxPlayers", "playerCount", "memberUids", "roster", "events", "blueScore", "redScore", "flagOwnerTeam", "bombState", "timeRemainingSec", "winnerTeam", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Private player progression, stats, selected character, and preferences scoped to owner UID"
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/MatchRoom" },
+      "description": "Real 5v5 multiplayer game rooms keyed by 6-character alphanumeric room code"
+    }
+  }
+}

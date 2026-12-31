@@ -1,0 +1,6 @@
+{
+  "name": "نبض المعركة",
+  "description": "لعبة إطلاق نار 3D بمنظور الشخص الأول (FPS) بواجهة عربية و7 لغات، مع اختيار الشخصيات وتحميل مجسمات GLB ودعم الأونلاين 5v5",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
