@@ -120,7 +120,7 @@ export class WebOnlineManager {
   }
 
   async createRoom({ mapId = "city", modeId = "deathmatch", language = "ar", maxPlayers = 10, targetScore = 35, characterId = "voxel" }) {
-    if (!this.user) throw new Error("يرجى تسجيل الدخول بحساب Google أولاً.");
+    if (!this.user) throw new Error("سجّل الدخول عبر Google للعب أونلاين");
     const uid = this.user.uid;
     const name = (this.user.displayName || "Warrior").slice(0, 40);
     const code = generateRoomCode();
@@ -174,7 +174,7 @@ export class WebOnlineManager {
   }
 
   async joinRoom(roomCode, characterId = "voxel") {
-    if (!this.user) throw new Error("يرجى تسجيل الدخول بحساب Google أولاً.");
+    if (!this.user) throw new Error("سجّل الدخول عبر Google للعب أونلاين");
     const clean = (roomCode || "").toUpperCase().trim();
     if (!/^[A-Z0-9]{6}$/.test(clean)) throw new Error("أدخل رمز غرفة صحيح مكوّن من 6 أحرف.");
     const uid = this.user.uid;

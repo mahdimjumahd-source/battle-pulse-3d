@@ -9,6 +9,7 @@ import {
   loadCustomGlbFromDataOrUrl,
 } from "./characters.js";
 import { buildMap } from "./maps.js";
+import { ButtonLayoutEditor } from "./layoutEditor.js";
 
 // Weapon catalog (1-5)
 const WEAPONS = [
@@ -54,7 +55,7 @@ class BattlePulseGame {
       cameraMode: saved.cameraMode || "fps",
       renderStyle: saved.renderStyle || "3d",
       targetScore: [20, 35, 50].includes(Number(saved.targetScore)) ? Number(saved.targetScore) : 35,
-      botDifficulty: saved.botDifficulty || "normal",
+      botDifficulty: saved.botDifficulty || (isAndroid ? "normal" : "easy"),
       botCount: Math.max(5, Math.min(10, Number(saved.botCount) || 7)),
       sensitivity: saved.sensitivity ?? 1.0,
       autoAim: saved.autoAim ?? true,
@@ -62,6 +63,7 @@ class BattlePulseGame {
       darkTheme: saved.darkTheme ?? true,
       controlMode: saved.controlMode || "touch",
       silencer: saved.silencer ?? false,
+      tppFollowCam: saved.tppFollowCam ?? true,
       myUid: "local_player",
     };
 
@@ -92,8 +94,11 @@ class BattlePulseGame {
     this.grounded = true;
     this.crouching = false;
     this.slidingTimer = 0;
-    this.hp = 100;
-    this.armor = 50;
+    this.maxHp = isAndroid ? 100 : 130;
+    this.maxArmor = isAndroid ? 50 : 80;
+    this.hp = this.maxHp;
+    this.armor = this.maxArmor;
+    this.spawnShieldTimer = 0;
     this.kills = 0;
     this.deaths = 0;
     this.headshots = 0;
@@ -152,9 +157,14 @@ class BattlePulseGame {
     this.fireDragId = null;
     this.fireDragLast = { x: 0, y: 0 };
     this.leftFireTouchId = null;
+    this.mouseDragging = false;
+    this.mouseDragMoved = false;
+    this.mouseLast = { x: 0, y: 0 };
 
     // Optional Web fallback broadcast channel (real browser tab-to-tab test)
     this.bc = null;
+
+    this.layoutEditor = new ButtonLayoutEditor();
 
     this.initDom();
     this.exposeBridge();
@@ -317,6 +327,8 @@ class BattlePulseGame {
     document.getElementById("select-render-style").value = this.config.renderStyle;
     document.getElementById("select-target-score").value = String(this.targetScore);
     document.getElementById("select-bot-diff").value = this.config.botDifficulty;
+    const wlDiff = document.getElementById("wl-diff");
+    if (wlDiff) wlDiff.value = this.config.botDifficulty;
     document.getElementById("input-sens").value = this.config.sensitivity;
     document.getElementById("toggle-autoaim").checked = !!this.config.autoAim;
     document.getElementById("toggle-sound").checked = !!this.config.soundEnabled;
@@ -334,11 +346,26 @@ class BattlePulseGame {
     document.getElementById("conn-text").textContent = this.config.isOnline ? `${L.online} • ${this.config.roomCode}` : L.local;
 
     const touchEl = document.getElementById("touch-controls");
-    touchEl.classList.toggle("hidden", this.config.controlMode === "keyboard");
+    touchEl.classList.toggle("hidden", this.config.controlMode === "keyboard" && !this.layoutEditor?.editing);
+    const tppToggle = document.getElementById("toggle-tpp-follow");
+    if (tppToggle) tppToggle.checked = this.config.tppFollowCam !== false;
 
+    this.layoutEditor?.apply();
+    this.syncLayoutSettingsUi();
     this.sound.setEnabled(this.config.soundEnabled);
     this.updateCharBadge();
     this.renderCharPicker();
+  }
+
+  syncLayoutSettingsUi() {
+    if (!this.layoutEditor) return;
+    const sizeSel = document.getElementById("select-btn-size");
+    const opInput = document.getElementById("input-btn-opacity");
+    if (sizeSel) {
+      const gs = this.layoutEditor.layout.globalScale;
+      sizeSel.value = gs <= 0.88 ? "0.8" : gs >= 1.15 ? "1.25" : "1.0";
+    }
+    if (opInput) opInput.value = String(this.layoutEditor.layout.opacity.toFixed(2));
   }
 
   toggleCameraMode(forceMode) {
@@ -438,8 +465,11 @@ class BattlePulseGame {
     this.moveVel.set(0, 0);
     this.sprintLocked = false;
 
-    this.hp = 100;
-    this.armor = 50;
+    this.maxHp = (!isAndroid && !this.config.isOnline) ? 130 : 100;
+    this.maxArmor = (!isAndroid && !this.config.isOnline) ? 80 : 50;
+    this.hp = this.maxHp;
+    this.armor = this.maxArmor;
+    this.spawnShieldTimer = 1.8;
     this.kills = 0;
     this.deaths = 0;
     this.headshots = 0;
@@ -474,11 +504,29 @@ class BattlePulseGame {
   }
 
   getDifficultyProfile() {
-    const d = this.config.botDifficulty || "normal";
-    if (d === "easy") return { acc: 0.25, dmgScale: 0.65, cdScale: 1.45, spdScale: 0.85 };
-    if (d === "hard") return { acc: 0.62, dmgScale: 1.25, cdScale: 0.78, spdScale: 1.15 };
-    if (d === "impossible") return { acc: 0.8, dmgScale: 1.55, cdScale: 0.62, spdScale: 1.28 };
-    return { acc: 0.44, dmgScale: 1.0, cdScale: 1.0, spdScale: 1.0 };
+    const d = this.config.botDifficulty || (isAndroid ? "normal" : "easy");
+    if (d === "easy") return { acc: 0.14, dmgScale: 0.42, cdScale: 2.1, spdScale: 0.72 };
+    if (d === "hard") return { acc: 0.52, dmgScale: 1.15, cdScale: 0.82, spdScale: 1.12 };
+    if (d === "impossible") return { acc: 0.74, dmgScale: 1.5, cdScale: 0.62, spdScale: 1.3 };
+    return { acc: 0.28, dmgScale: 0.68, cdScale: 1.45, spdScale: 0.9 };
+  }
+
+  hasLineOfSight(fromPos, toPos) {
+    if (!this.mapData || !this.mapData.colliders?.length) return true;
+    const dx = toPos.x - fromPos.x;
+    const dz = toPos.z - fromPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.2) return true;
+    const steps = Math.min(18, Math.ceil(dist / 2.2));
+    const probe = new THREE.Vector3();
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      probe.set(fromPos.x + dx * t, 1.1, fromPos.z + dz * t);
+      for (const box of this.mapData.colliders) {
+        if (box.containsPoint(probe)) return false;
+      }
+    }
+    return true;
   }
 
   spawnSoloBots() {
@@ -813,7 +861,7 @@ class BattlePulseGame {
   }
 
   damagePlayer(dmg) {
-    if (!this.running || this.matchEnded) return;
+    if (!this.running || this.matchEnded || this.spawnShieldTimer > 0) return;
     if (this.armor > 0) {
       const absorbed = Math.min(this.armor, Math.round(dmg * 0.45));
       this.armor -= absorbed;
@@ -830,12 +878,13 @@ class BattlePulseGame {
         this.endMatch("red");
         return;
       }
-      // Respawn at team spawn
+      // Respawn at team spawn with brief spawn protection
       const spawns = this.config.playerTeam === "red" ? this.mapData.redSpawns : this.mapData.blueSpawns;
       const sp = spawns[Math.floor(Math.random() * spawns.length)];
       this.playerPos.set(sp.x, 1.65, sp.z);
-      this.hp = 100;
-      this.armor = 50;
+      this.hp = this.maxHp || 100;
+      this.armor = this.maxArmor || 50;
+      this.spawnShieldTimer = 1.8;
       if (this.redScore >= this.targetScore) this.endMatch("red", true);
     }
     this.updateHud();
@@ -989,8 +1038,10 @@ class BattlePulseGame {
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = finalPitch;
 
-    // Decoupled Free Fire TPP character facing: faces movement direction while running freely, snaps to camera yaw when shooting/ADS
-    if (isFiring || this.adsActive) {
+    if (this.spawnShieldTimer > 0) this.spawnShieldTimer = Math.max(0, this.spawnShieldTimer - dt);
+
+    // TPP character facing: follows camera yaw so character always stays viewed from behind when rotating!
+    if (this.config.tppFollowCam !== false || isFiring || this.adsActive) {
       this.charFacingYaw = this.lerpAngle(this.charFacingYaw, this.yaw, Math.min(1, dt * 18));
     } else if (moving) {
       const moveYaw = Math.atan2(-this.moveVel.x, -this.moveVel.y);
@@ -1181,13 +1232,13 @@ class BattlePulseGame {
           if (!this.checkWallCollision(spTry, 0.5)) b.pos.copy(spTry);
         }
         b.fireCd -= dt;
-        if (b.fireCd <= 0) {
+        if (b.fireCd <= 0 && this.hasLineOfSight(b.pos, this.playerPos)) {
           animState = "shoot";
-          const baseCd = b.role === "sniper" ? 2.3 : b.role === "rusher" ? 0.9 : b.isBoss ? 0.85 : 1.4;
+          const baseCd = b.role === "sniper" ? 2.4 : b.role === "rusher" ? 1.05 : b.isBoss ? 0.95 : 1.55;
           b.fireCd = baseCd * diff.cdScale;
-          const acc = b.role === "sniper" ? Math.min(0.88, diff.acc + 0.14) : diff.acc;
+          const acc = b.role === "sniper" ? Math.min(0.84, diff.acc + 0.12) : diff.acc;
           if (Math.random() < acc) {
-            const baseDmg = b.role === "sniper" ? 18 : b.isBoss ? 14 : 9;
+            const baseDmg = b.role === "sniper" ? 17 : b.isBoss ? 13 : 9;
             this.damagePlayer(Math.round(baseDmg * diff.dmgScale));
           }
         }
@@ -1454,8 +1505,8 @@ class BattlePulseGame {
     const secs = String(Math.floor(Math.max(0, this.timeRemaining) % 60)).padStart(2, "0");
     document.getElementById("match-timer").textContent = `${mins}:${secs}`;
     document.getElementById("hp-value").textContent = Math.round(this.hp);
-    document.getElementById("hp-bar").style.width = `${Math.max(0, this.hp)}%`;
-    document.getElementById("armor-bar").style.width = `${Math.max(0, this.armor * 2)}%`;
+    document.getElementById("hp-bar").style.width = `${Math.max(0, Math.min(100, (this.hp / (this.maxHp || 100)) * 100))}%`;
+    document.getElementById("armor-bar").style.width = `${Math.max(0, Math.min(100, (this.armor / (this.maxArmor || 50)) * 100))}%`;
     document.getElementById("kd-mini").textContent = `${this.kills} / ${this.deaths}`;
     document.getElementById("weapon-name").textContent = L.weapons[this.curWeaponIdx] || w.id;
     document.getElementById("ammo-cur").textContent = st.mag;
@@ -1613,25 +1664,50 @@ class BattlePulseGame {
     });
     window.addEventListener("keyup", (e) => { this.keys[e.code] = false; });
 
-    // Desktop Mouse / Pointer Lock
-    this.canvas.addEventListener("mousedown", (e) => {
-      if (!this.running || this.paused) return;
+    // Desktop Mouse: Pointer Lock (on click) + Drag-to-Look fallback (works in ALL modes & iframes!)
+    const startMouseLook = (e) => {
+      if (!this.running || this.paused || this.layoutEditor?.editing) return;
       this.sound.unlock();
-      if (this.config.controlMode === "keyboard" && document.pointerLockElement !== this.canvas) {
-        this.canvas.requestPointerLock?.();
-      }
-      if (e.button === 0) this.mouseFiring = true;
       if (e.button === 2) {
         this.adsActive = !this.adsActive;
         document.getElementById("scope-overlay").classList.toggle("hidden", !(this.adsActive && WEAPONS[this.curWeaponIdx].id === "sniper"));
+        return;
       }
+      this.mouseDragging = true;
+      this.mouseDragMoved = false;
+      this.mouseLast = { x: e.clientX, y: e.clientY };
+
+      if (!isAndroid && document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
+        try { this.canvas.requestPointerLock(); } catch {}
+      }
+      if (document.pointerLockElement === this.canvas && e.button === 0) {
+        this.mouseFiring = true;
+      }
+    };
+    this.canvas.addEventListener("mousedown", startMouseLook);
+    document.getElementById("aim-zone").addEventListener("mousedown", startMouseLook);
+
+    window.addEventListener("mouseup", (e) => {
+      if (this.mouseDragging && !this.mouseDragMoved && e.button === 0 && this.running && !this.paused && document.pointerLockElement !== this.canvas) {
+        // Quick tap without drag fires a single shot
+        this.fireWeapon();
+      }
+      this.mouseDragging = false;
+      this.mouseFiring = false;
     });
-    window.addEventListener("mouseup", () => { this.mouseFiring = false; });
     window.addEventListener("contextmenu", (e) => e.preventDefault());
     window.addEventListener("mousemove", (e) => {
-      if (document.pointerLockElement === this.canvas && this.running && !this.paused) {
-        this.yaw -= e.movementX * 0.0022 * this.config.sensitivity;
-        this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - e.movementY * 0.0022 * this.config.sensitivity));
+      if (!this.running || this.paused || this.layoutEditor?.editing) return;
+      if (document.pointerLockElement === this.canvas) {
+        this.yaw -= e.movementX * 0.0026 * this.config.sensitivity;
+        this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - e.movementY * 0.0024 * this.config.sensitivity));
+      } else if (this.mouseDragging) {
+        const dx = e.clientX - this.mouseLast.x;
+        const dy = e.clientY - this.mouseLast.y;
+        this.mouseLast = { x: e.clientX, y: e.clientY };
+        if (Math.hypot(dx, dy) > 1.5) this.mouseDragMoved = true;
+        this.yaw -= dx * 0.0046 * this.config.sensitivity;
+        this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - dy * 0.0042 * this.config.sensitivity));
       }
     });
 
@@ -1905,6 +1981,59 @@ class BattlePulseGame {
       saveLocalPrefs({ silencer: this.config.silencer });
       this.switchWeapon(this.curWeaponIdx, true);
     };
+    const tppFollowEl = document.getElementById("toggle-tpp-follow");
+    if (tppFollowEl) {
+      tppFollowEl.onchange = (e) => {
+        this.config.tppFollowCam = e.target.checked;
+        saveLocalPrefs({ tppFollowCam: this.config.tppFollowCam });
+      };
+    }
+
+    // Button Layout Editor controls
+    const editBtn = document.getElementById("btn-edit-layout");
+    if (editBtn) {
+      editBtn.onclick = () => {
+        document.getElementById("pause-modal").classList.add("hidden");
+        this.layoutEditor?.enter();
+      };
+    }
+    const sizeSel = document.getElementById("select-btn-size");
+    if (sizeSel) {
+      sizeSel.onchange = (e) => this.layoutEditor?.setGlobalScale(parseFloat(e.target.value));
+    }
+    const opInput = document.getElementById("input-btn-opacity");
+    if (opInput) {
+      opInput.oninput = (e) => this.layoutEditor?.setOpacity(parseFloat(e.target.value));
+    }
+    const resetBtn = document.getElementById("btn-reset-layout");
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        this.layoutEditor?.reset();
+        this.syncLayoutSettingsUi();
+        this.showPrompt("تمت إعادة تعيين التخطيط الافتراضي ✓", 1500);
+      };
+    }
+    const leSize = document.getElementById("le-size-slider");
+    if (leSize) leSize.oninput = (e) => this.layoutEditor?.setSelectedScale(parseFloat(e.target.value));
+    const leOp = document.getElementById("le-opacity-slider");
+    if (leOp) leOp.oninput = (e) => this.layoutEditor?.setOpacity(parseFloat(e.target.value));
+    const leReset = document.getElementById("le-reset");
+    if (leReset) {
+      leReset.onclick = () => {
+        this.layoutEditor?.reset();
+        this.layoutEditor?.syncToolbar();
+        this.syncLayoutSettingsUi();
+      };
+    }
+    const leSave = document.getElementById("le-save");
+    if (leSave) {
+      leSave.onclick = () => {
+        this.layoutEditor?.exit();
+        if (this.paused) document.getElementById("pause-modal").classList.remove("hidden");
+        this.syncLayoutSettingsUi();
+        this.showPrompt("تم حفظ تخطيط الأزرار ✓", 1400);
+      };
+    }
 
     // File GLB upload inside Pause & Web Lobby
     const handleGlbFile = async (e) => {
@@ -2149,6 +2278,9 @@ class BattlePulseGame {
   }
 
   togglePause(force) {
+    if (this.layoutEditor?.editing) {
+      this.layoutEditor.exit();
+    }
     this.paused = typeof force === "boolean" ? force : !this.paused;
     document.getElementById("pause-modal").classList.toggle("hidden", !this.paused);
     if (this.paused) document.exitPointerLock?.();

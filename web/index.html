@@ -160,6 +160,22 @@
       </div>
     </div>
 
+    <!-- Floating Button Layout Editor Bar -->
+    <div id="layout-editor-bar" class="hidden">
+      <div class="le-row">
+        <span class="le-title">تخطيط الأزرار — اسحب أي زر</span>
+        <span id="le-selected-name" class="le-badge">إطلاق النار</span>
+      </div>
+      <div class="le-row">
+        <label class="le-slider-lbl">الحجم <input id="le-size-slider" type="range" min="0.7" max="1.45" step="0.05" value="1.0" /></label>
+        <label class="le-slider-lbl">الشفافية <input id="le-opacity-slider" type="range" min="0.25" max="1.0" step="0.05" value="0.9" /></label>
+      </div>
+      <div class="le-actions">
+        <button id="le-reset" class="danger-btn wl-mini-btn" type="button">إعادة تعيين</button>
+        <button id="le-save" class="primary-btn wl-mini-btn" type="button">حفظ وإغلاق</button>
+      </div>
+    </div>
+
     <!-- Pause / In-Game Settings / Character Switch / About Modal -->
     <div id="pause-modal" class="modal-backdrop hidden">
       <div class="modal-card">
@@ -252,6 +268,30 @@
             <span id="lbl-silencer">كاتم صوت / منظار</span>
             <input id="toggle-silencer" type="checkbox" />
           </label>
+          <label class="ctrl-row">
+            <span id="lbl-tpp-follow">دوران الشخصية مع الكاميرا (TPP)</span>
+            <input id="toggle-tpp-follow" type="checkbox" checked />
+          </label>
+        </div>
+
+        <div class="modal-section" id="btn-layout-section">
+          <div class="ctrl-row">
+            <strong id="lbl-btn-layout">تخطيط الأزرار (للهاتف)</strong>
+            <button id="btn-edit-layout" class="secondary-btn wl-mini-btn" type="button">تعديل السحب</button>
+          </div>
+          <label class="ctrl-row">
+            <span>حجم الأزرار</span>
+            <select id="select-btn-size">
+              <option value="0.8">صغير (Small)</option>
+              <option value="1.0" selected>متوسط (Medium)</option>
+              <option value="1.25">كبير (Large)</option>
+            </select>
+          </label>
+          <label class="ctrl-row">
+            <span>شفافية الأزرار</span>
+            <input id="input-btn-opacity" type="range" min="0.25" max="1.0" step="0.05" value="0.9" />
+          </label>
+          <button id="btn-reset-layout" class="danger-btn wl-mini-btn" type="button">إعادة تعيين التخطيط الافتراضي</button>
         </div>
 
         <div class="modal-section char-quick-section hidden" id="char-picker-panel">
@@ -349,10 +389,10 @@
             </label>
             <label><span id="wl-diff-lbl">الصعوبة</span>
               <select id="wl-diff">
-                <option value="easy">سهل</option>
-                <option value="normal" selected>متوسط</option>
-                <option value="hard">صعب</option>
-                <option value="impossible">مستحيل</option>
+                <option value="easy" selected>سهل (Easy)</option>
+                <option value="normal">عادي (Normal)</option>
+                <option value="hard">صعب (Hard)</option>
+                <option value="impossible">مستحيل (Insane)</option>
               </select>
             </label>
             <label><span id="wl-bots-lbl">عدد البوتات</span>
@@ -378,8 +418,9 @@
           <div class="wl-note">بدون أي بوتات — العب مع أصدقائك على الويب أو Android بنفس رمز الغرفة!</div>
 
           <div id="wl-online-auth-box" class="wl-online-box">
-            <p class="wl-hint">سجّل الدخول بحساب Google لإنشاء غرفة أو الانضمام لغرفة أصدقائك.</p>
-            <button id="wl-google-signin" class="primary-btn" type="button">تسجيل الدخول بـ Google</button>
+            <div class="wl-guest-badge">الوضع الحالي: ضيف (اللعب الفردي فقط)</div>
+            <p class="wl-error">سجّل الدخول عبر Google للعب أونلاين</p>
+            <button id="wl-google-signin" class="primary-btn" type="button">تسجيل الدخول عبر Google</button>
           </div>
 
           <div id="wl-online-lobby-box" class="wl-online-box hidden">
