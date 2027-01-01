@@ -4,6 +4,7 @@ import { SoundEngine } from "./audio.js";
 import {
   createCharacterRig,
   createWeaponViewmodel,
+  getLastGlbAnimationInfo,
   loadCustomGlbFromBuffer,
   loadCustomGlbFromDataOrUrl,
 } from "./characters.js";
@@ -131,17 +132,26 @@ class BattlePulseGame {
     this.tracers = []; // Bullet trail FX
     this.explosions = []; // Expanding shockwave rings
     this.events = []; // Combat kill feed events
+    this.processedHitKeys = new Set();
     this.syncAccum = 0;
     this.lastFrame = performance.now();
 
-    // Inputs
+    // Inputs & Free Fire movement state
     this.keys = {};
     this.joyVec = { x: 0, y: 0 };
+    this.moveVel = new THREE.Vector2(0, 0);
+    this.charFacingYaw = 0;
+    this.sprintLocked = false;
     this.touchFiring = false;
+    this.leftTouchFiring = false;
     this.mouseFiring = false;
     this.joyTouchId = null;
+    this.joyOrigin = null;
     this.aimTouchId = null;
     this.aimLast = { x: 0, y: 0 };
+    this.fireDragId = null;
+    this.fireDragLast = { x: 0, y: 0 };
+    this.leftFireTouchId = null;
 
     // Optional Web fallback broadcast channel (real browser tab-to-tab test)
     this.bc = null;
@@ -422,8 +432,11 @@ class BattlePulseGame {
     const sp = spawns[0].clone();
     this.playerPos.set(sp.x, 1.65, sp.z);
     this.yaw = this.config.playerTeam === "red" ? 0 : Math.PI;
+    this.charFacingYaw = this.yaw;
     this.pitch = 0;
     this.playerVel.set(0, 0, 0);
+    this.moveVel.set(0, 0);
+    this.sprintLocked = false;
 
     this.hp = 100;
     this.armor = 50;
@@ -837,8 +850,14 @@ class BattlePulseGame {
     return this.mapData.colliders.some((box) => box.intersectsBox(pBox));
   }
 
+  lerpAngle(current, target, t) {
+    let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    return current + diff * t;
+  }
+
   updatePlayer(dt) {
-    // Keyboard + Joystick movement
+    // Free Fire-style 360° camera-relative omnidirectional input
     let fwd = 0;
     let strafe = 0;
     if (this.keys["KeyW"] || this.keys["ArrowUp"]) fwd += 1;
@@ -848,21 +867,64 @@ class BattlePulseGame {
     fwd -= this.joyVec.y;
     strafe += this.joyVec.x;
 
-    const sprinting = !!(this.keys["ShiftLeft"] || this.keys["ShiftRight"]) || (Math.hypot(fwd, strafe) > 0.85);
-    const speed = this.slidingTimer > 0 ? 13.5 : this.crouching ? 4.8 : sprinting ? 9.8 : 6.8;
+    let inputLen = Math.hypot(fwd, strafe);
+    // Cancel sprint lock when pulling strongly backward
+    if (this.sprintLocked && fwd < -0.55) {
+      this.sprintLocked = false;
+      const sb = document.getElementById("btn-sprint");
+      if (sb) sb.classList.remove("active");
+    }
+    // Auto-run forward when Sprint Lock is engaged with no stick deflection
+    if (this.sprintLocked && inputLen < 0.1) {
+      fwd = 1;
+      strafe = 0;
+      inputLen = 1;
+    }
+
+    if (inputLen > 1) {
+      fwd /= inputLen;
+      strafe /= inputLen;
+      inputLen = 1;
+    }
+
+    const joyMag = Math.hypot(this.joyVec.x, this.joyVec.y);
+    const sprinting = inputLen > 0.08 && (
+      this.sprintLocked ||
+      !!(this.keys["ShiftLeft"] || this.keys["ShiftRight"]) ||
+      joyMag > 0.82
+    );
+
+    // Reflect sprint visual glow on floating joystick & toggle
+    const joyBase = document.getElementById("joystick-base");
+    if (joyBase) joyBase.classList.toggle("sprint-active", sprinting && (joyMag > 0.82 || this.sprintLocked));
+    const sprintBtn = document.getElementById("btn-sprint");
+    if (sprintBtn) sprintBtn.classList.toggle("active", this.sprintLocked);
+
+    const maxSpeed = this.slidingTimer > 0 ? 13.8 : this.crouching ? 4.9 : sprinting ? 10.2 : 7.0;
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    const moveX = (-sinY * fwd + cosY * strafe) * speed * dt;
-    const moveZ = (-cosY * fwd - sinY * strafe) * speed * dt;
+    const desiredVx = (-sinY * fwd + cosY * strafe) * maxSpeed;
+    const desiredVz = (-cosY * fwd - sinY * strafe) * maxSpeed;
+
+    // Smooth acceleration / deceleration velocity blending
+    const accel = inputLen > 0.05 ? 14 : 11;
+    const blend = Math.min(1, dt * accel);
+    this.moveVel.x += (desiredVx - this.moveVel.x) * blend;
+    this.moveVel.y += (desiredVz - this.moveVel.y) * blend;
+
+    const moveX = this.moveVel.x * dt;
+    const moveZ = this.moveVel.y * dt;
 
     const nextX = this.playerPos.clone();
     nextX.x += moveX;
     if (!this.checkWallCollision(nextX)) this.playerPos.x = nextX.x;
+    else this.moveVel.x *= 0.2;
 
     const nextZ = this.playerPos.clone();
     nextZ.z += moveZ;
     if (!this.checkWallCollision(nextZ)) this.playerPos.z = nextZ.z;
+    else this.moveVel.y *= 0.2;
 
     // Gravity & Jump
     const eyeH = this.crouching || this.slidingTimer > 0 ? 1.05 : 1.65;
@@ -881,16 +943,18 @@ class BattlePulseGame {
     const finalPitch = Math.max(-1.3, Math.min(1.3, this.pitch + this.recoilPitch));
 
     // Head bob & steps
-    const moving = Math.hypot(moveX, moveZ) > 0.015;
+    const speedMag = Math.hypot(this.moveVel.x, this.moveVel.y);
+    const moving = speedMag > 0.45;
     if (moving && this.grounded) {
-      this.animPhase += dt * (sprinting ? 1.3 : 0.9);
+      this.animPhase += dt * (sprinting ? 1.32 : Math.max(0.75, speedMag / 7.0));
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
         this.sound.playStep(this.config.mapId);
-        this.stepTimer = sprinting ? 0.31 : 0.45;
+        this.stepTimer = sprinting ? 0.29 : 0.43;
       }
     }
 
+    const isFiring = this.mouseFiring || this.touchFiring || this.leftTouchFiring;
     const bob = moving && this.grounded ? Math.sin(this.animPhase * 11) * 0.045 : 0;
     const shakeX = this.shakeAmount > 0 ? (Math.random() - 0.5) * this.shakeAmount : 0;
     const shakeY = this.shakeAmount > 0 ? (Math.random() - 0.5) * this.shakeAmount : 0;
@@ -903,15 +967,14 @@ class BattlePulseGame {
     const fpsPos = new THREE.Vector3(this.playerPos.x + shakeX, this.playerPos.y + bob + shakeY, this.playerPos.z);
 
     // Over-the-right-shoulder TPP camera with wall collision pullback
-    const backDist = 3.4;
-    const rightOffset = 0.65;
+    const backDist = 3.45;
+    const rightOffset = 0.66;
     const tppIdeal = new THREE.Vector3(
       this.playerPos.x + sinY * backDist + cosY * rightOffset,
       Math.max(1.2, this.playerPos.y + 0.55 - finalPitch * 1.15),
       this.playerPos.z + cosY * backDist - sinY * rightOffset
     );
     if (this.camTransition > 0.02 && this.mapData) {
-      // Pull camera forward if colliding with a wall behind the player
       for (let s = 1; s >= 0.25; s -= 0.15) {
         const probe = fpsPos.clone().lerp(tppIdeal, s);
         if (!this.checkWallCollision(probe, 0.28)) {
@@ -926,14 +989,22 @@ class BattlePulseGame {
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = finalPitch;
 
-    // Local Player 3D/2D Rig visible in TPP, hidden in FPS
+    // Decoupled Free Fire TPP character facing: faces movement direction while running freely, snaps to camera yaw when shooting/ADS
+    if (isFiring || this.adsActive) {
+      this.charFacingYaw = this.lerpAngle(this.charFacingYaw, this.yaw, Math.min(1, dt * 18));
+    } else if (moving) {
+      const moveYaw = Math.atan2(-this.moveVel.x, -this.moveVel.y);
+      this.charFacingYaw = this.lerpAngle(this.charFacingYaw, moveYaw, Math.min(1, dt * 11));
+    }
+
+    // Local Player 3D/2D/GLB Rig visible in TPP, hidden in FPS
     if (this.localPlayerRig) {
       const showBody = this.camTransition > 0.12;
       this.localPlayerRig.group.visible = showBody;
       if (showBody) {
         this.localPlayerRig.group.position.set(this.playerPos.x, Math.max(0, this.playerPos.y - eyeH), this.playerPos.z);
-        this.localPlayerRig.group.rotation.y = this.yaw;
-        const pState = (this.mouseFiring || this.touchFiring) ? "shoot" : moving ? (sprinting ? "run" : "walk") : "idle";
+        this.localPlayerRig.group.rotation.y = this.charFacingYaw;
+        const pState = isFiring ? "shoot" : moving ? (sprinting ? "run" : "walk") : "idle";
         this.localPlayerRig.animate(dt, pState, this.animPhase);
         this.localPlayerRig.updateHpBar(this.hp, this.config.playerName, this.config.playerTeam === "blue" ? "#29b6f6" : "#ff5252");
       }
@@ -942,7 +1013,7 @@ class BattlePulseGame {
     // FOV for ADS / Sniper scope
     const targetFov = this.adsActive
       ? WEAPONS[this.curWeaponIdx].id === "sniper" ? 26 : 48
-      : sprinting && moving ? 79 : 72;
+      : sprinting && moving ? 80 : 72;
     this.camera.fov += (targetFov - this.camera.fov) * 0.22;
     this.camera.updateProjectionMatrix();
 
@@ -974,7 +1045,7 @@ class BattlePulseGame {
       }
     }
 
-    if ((this.mouseFiring || this.touchFiring) && (WEAPONS[this.curWeaponIdx].auto || this.fireCooldown <= 0)) {
+    if (isFiring && (WEAPONS[this.curWeaponIdx].auto || this.fireCooldown <= 0)) {
       this.fireWeapon();
     }
 
@@ -1169,6 +1240,7 @@ class BattlePulseGame {
       rp.ry = p.ry || 0;
       rp.hp = p.hp ?? 100;
       rp.alive = p.alive !== false;
+      rp.firing = !!p.firing;
       rp.kills = p.kills || 0;
       rp.deaths = p.deaths || 0;
       rp.rig.group.visible = rp.alive;
@@ -1182,11 +1254,28 @@ class BattlePulseGame {
         this.remotePlayers.delete(uid);
       }
     }
+
+    // Apply incoming hit events targeting local player
+    if (Array.isArray(room.events) && this.running && !this.matchEnded) {
+      room.events.forEach((evt) => {
+        if (!evt || evt.type !== "hit" || evt.to !== this.config.myUid) return;
+        const key = `${evt.from}_${evt.to}_${evt.t}`;
+        if (this.processedHitKeys.has(key)) return;
+        this.processedHitKeys.add(key);
+        if (this.processedHitKeys.size > 60) {
+          const first = this.processedHitKeys.values().next().value;
+          this.processedHitKeys.delete(first);
+        }
+        if (typeof evt.dmg === "number" && evt.dmg > 0) {
+          this.damagePlayer(Math.min(120, Math.round(evt.dmg)));
+        }
+      });
+    }
     this.updateHud();
   }
 
   syncOnlineState(force = false) {
-    if (!this.config.isOnline || !isAndroid || !window.AndroidBridge?.syncRoomPlayer) return;
+    if (!this.config.isOnline) return;
     if (!force && this.syncAccum < 0.25) return;
     this.syncAccum = 0;
 
@@ -1198,21 +1287,35 @@ class BattlePulseGame {
       x: Number(this.playerPos.x.toFixed(2)),
       y: 0,
       z: Number(this.playerPos.z.toFixed(2)),
-      ry: Number(this.yaw.toFixed(2)),
+      ry: Number(this.charFacingYaw.toFixed(2)),
       hp: Math.round(this.hp),
       kills: this.kills,
       deaths: this.deaths,
       alive: this.hp > 0,
       crouching: this.crouching,
-      firing: this.mouseFiring || this.touchFiring,
+      firing: !!(this.mouseFiring || this.touchFiring || this.leftTouchFiring),
     };
-    window.AndroidBridge.syncRoomPlayer(
-      this.config.roomCode,
-      JSON.stringify(payload),
-      this.flagOwner,
-      this.bombState,
-      Math.round(this.timeRemaining)
-    );
+
+    if (isAndroid && window.AndroidBridge?.syncRoomPlayer) {
+      window.AndroidBridge.syncRoomPlayer(
+        this.config.roomCode,
+        JSON.stringify(payload),
+        this.flagOwner,
+        this.bombState,
+        Math.round(this.timeRemaining)
+      );
+    } else if (this.webOnline && this.config.roomCode) {
+      this.webOnline.syncPlayerState(
+        this.config.roomCode,
+        payload,
+        this.flagOwner,
+        this.bombState,
+        Math.round(this.timeRemaining),
+        this.blueScore,
+        this.redScore,
+        this.events
+      );
+    }
   }
 
   updateEffects(dt) {
@@ -1239,12 +1342,14 @@ class BattlePulseGame {
       if (this.damageTimer <= 0) document.getElementById("damage-vignette").classList.add("hidden");
     }
 
-    // Smooth remote players
+    // Smooth remote players with real walk/run/shoot animation inference
     this.remotePlayers.forEach((rp) => {
+      const dist = rp.pos.distanceTo(rp.targetPos);
       rp.pos.lerp(rp.targetPos, 0.22);
       rp.rig.group.position.copy(rp.pos);
-      rp.rig.group.rotation.y = rp.ry;
-      rp.rig.animate(dt, "idle", this.animPhase);
+      rp.rig.group.rotation.y = this.lerpAngle(rp.rig.group.rotation.y, rp.ry, 0.22);
+      const rState = rp.firing ? "shoot" : dist > 0.35 ? "run" : dist > 0.05 ? "walk" : "idle";
+      rp.rig.animate(dt, rState, this.animPhase + (rp.pos.x + rp.pos.z) * 0.12);
     });
 
     // Tracers
@@ -1450,10 +1555,21 @@ class BattlePulseGame {
   handleOrientationChange() {
     // Reset active touch IDs so held fingers don't jump yaw/pitch or stick joystick across rotation
     this.joyTouchId = null;
+    this.joyOrigin = null;
     this.aimTouchId = null;
+    this.fireDragId = null;
+    this.leftFireTouchId = null;
     this.joyVec = { x: 0, y: 0 };
     this.touchFiring = false;
+    this.leftTouchFiring = false;
+    const base = document.getElementById("joystick-base");
     const knob = document.getElementById("joystick-knob");
+    if (base) {
+      base.style.left = "";
+      base.style.top = "";
+      base.style.bottom = "";
+      base.classList.remove("active", "sprint-active");
+    }
     if (knob) knob.style.transform = "translate(-50%, -50%)";
 
     // Preserve yaw, pitch, playerPos, and camera mode — only update aspect & canvas dimensions
@@ -1517,24 +1633,41 @@ class BattlePulseGame {
       }
     });
 
-    // Touch Joystick
+    // Floating 360° Touch Joystick (Free Fire style: centers where thumb lands)
     const joyZone = document.getElementById("joystick-zone");
+    const joyBase = document.getElementById("joystick-base");
     const joyKnob = document.getElementById("joystick-knob");
-    const joyRect = () => joyZone.getBoundingClientRect();
+    const resetJoyVisual = () => {
+      joyBase.style.left = "";
+      joyBase.style.top = "";
+      joyBase.style.bottom = "";
+      joyBase.classList.remove("active", "sprint-active");
+      joyKnob.style.transform = "translate(-50%, -50%)";
+    };
     joyZone.addEventListener("touchstart", (e) => {
       e.preventDefault();
       this.sound.unlock();
+      if (this.joyTouchId !== null) return;
       const t = e.changedTouches[0];
+      const zr = joyZone.getBoundingClientRect();
+      const bw = joyBase.offsetWidth || 112;
+      const bh = joyBase.offsetHeight || 112;
+      const ox = Math.max(bw / 2 + 4, Math.min(zr.width - bw / 2 - 4, t.clientX - zr.left));
+      const oy = Math.max(bh / 2 + 4, Math.min(zr.height - bh / 2 - 4, t.clientY - zr.top));
       this.joyTouchId = t.identifier;
+      this.joyOrigin = { x: zr.left + ox, y: zr.top + oy };
+      joyBase.style.left = `${ox - bw / 2}px`;
+      joyBase.style.top = `${oy - bh / 2}px`;
+      joyBase.style.bottom = "auto";
+      joyBase.classList.add("active");
     }, { passive: false });
     joyZone.addEventListener("touchmove", (e) => {
       e.preventDefault();
       for (const t of e.changedTouches) {
-        if (t.identifier === this.joyTouchId) {
-          const r = joyRect();
-          const dx = t.clientX - (r.left + r.width / 2);
-          const dy = t.clientY - (r.top + r.height / 2);
-          const maxR = 44;
+        if (t.identifier === this.joyTouchId && this.joyOrigin) {
+          const dx = t.clientX - this.joyOrigin.x;
+          const dy = t.clientY - this.joyOrigin.y;
+          const maxR = 46;
           const dist = Math.hypot(dx, dy);
           const clamped = Math.min(maxR, dist);
           const nx = dist > 0 ? dx / dist : 0;
@@ -1549,18 +1682,20 @@ class BattlePulseGame {
       for (const t of e.changedTouches) {
         if (t.identifier === this.joyTouchId) {
           this.joyTouchId = null;
+          this.joyOrigin = null;
           this.joyVec = { x: 0, y: 0 };
-          joyKnob.style.transform = "translate(-50%, -50%)";
+          resetJoyVisual();
         }
       }
     };
     joyZone.addEventListener("touchend", resetJoy);
     joyZone.addEventListener("touchcancel", resetJoy);
 
-    // Touch Aim Drag
+    // Multi-touch Aim Drag
     const aimZone = document.getElementById("aim-zone");
     aimZone.addEventListener("touchstart", (e) => {
       this.sound.unlock();
+      if (this.aimTouchId !== null) return;
       const t = e.changedTouches[0];
       this.aimTouchId = t.identifier;
       this.aimLast = { x: t.clientX, y: t.clientY };
@@ -1571,22 +1706,88 @@ class BattlePulseGame {
           const dx = t.clientX - this.aimLast.x;
           const dy = t.clientY - this.aimLast.y;
           this.aimLast = { x: t.clientX, y: t.clientY };
-          this.yaw -= dx * 0.005 * this.config.sensitivity;
-          this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - dy * 0.004 * this.config.sensitivity));
+          this.yaw -= dx * 0.0052 * this.config.sensitivity;
+          this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - dy * 0.0044 * this.config.sensitivity));
         }
       }
     }, { passive: true });
-    aimZone.addEventListener("touchend", (e) => {
+    const clearAim = (e) => {
       for (const t of e.changedTouches) if (t.identifier === this.aimTouchId) this.aimTouchId = null;
-    });
+    };
+    aimZone.addEventListener("touchend", clearAim);
+    aimZone.addEventListener("touchcancel", clearAim);
 
-    // Touch Action Buttons
+    // Pro Right Fire button with Drag-Shoot (aim while holding fire!)
     const fireBtn = document.getElementById("btn-fire");
-    fireBtn.addEventListener("touchstart", (e) => { e.preventDefault(); this.sound.unlock(); this.touchFiring = true; }, { passive: false });
-    fireBtn.addEventListener("touchend", () => { this.touchFiring = false; });
-    fireBtn.addEventListener("touchcancel", () => { this.touchFiring = false; });
+    fireBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      this.sound.unlock();
+      const t = e.changedTouches[0];
+      this.fireDragId = t.identifier;
+      this.fireDragLast = { x: t.clientX, y: t.clientY };
+      this.touchFiring = true;
+    }, { passive: false });
+    fireBtn.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.fireDragId) {
+          const dx = t.clientX - this.fireDragLast.x;
+          const dy = t.clientY - this.fireDragLast.y;
+          this.fireDragLast = { x: t.clientX, y: t.clientY };
+          this.yaw -= dx * 0.0048 * this.config.sensitivity;
+          this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - dy * 0.0042 * this.config.sensitivity));
+        }
+      }
+    }, { passive: false });
+    const endRightFire = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.fireDragId) {
+          this.fireDragId = null;
+          this.touchFiring = false;
+        }
+      }
+    };
+    fireBtn.addEventListener("touchend", endRightFire);
+    fireBtn.addEventListener("touchcancel", endRightFire);
     fireBtn.addEventListener("mousedown", () => { this.touchFiring = true; });
     fireBtn.addEventListener("mouseup", () => { this.touchFiring = false; });
+
+    // Secondary Left Fire button (Free Fire claw / thumb-run shooting)
+    const fireLeftBtn = document.getElementById("btn-fire-left");
+    if (fireLeftBtn) {
+      fireLeftBtn.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        this.sound.unlock();
+        this.leftFireTouchId = e.changedTouches[0].identifier;
+        this.leftTouchFiring = true;
+      }, { passive: false });
+      const endLeftFire = (e) => {
+        for (const t of e.changedTouches) {
+          if (t.identifier === this.leftFireTouchId) {
+            this.leftFireTouchId = null;
+            this.leftTouchFiring = false;
+          }
+        }
+      };
+      fireLeftBtn.addEventListener("touchend", endLeftFire);
+      fireLeftBtn.addEventListener("touchcancel", endLeftFire);
+      fireLeftBtn.addEventListener("mousedown", () => { this.leftTouchFiring = true; });
+      fireLeftBtn.addEventListener("mouseup", () => { this.leftTouchFiring = false; });
+    }
+
+    // Sprint Lock toggle
+    const sprintBtn = document.getElementById("btn-sprint");
+    if (sprintBtn) {
+      sprintBtn.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        this.sprintLocked = !this.sprintLocked;
+        sprintBtn.classList.toggle("active", this.sprintLocked);
+      }, { passive: false });
+      sprintBtn.onclick = () => {
+        this.sprintLocked = !this.sprintLocked;
+        sprintBtn.classList.toggle("active", this.sprintLocked);
+      };
+    }
 
     document.getElementById("btn-ads").onclick = () => {
       this.adsActive = !this.adsActive;
@@ -1597,7 +1798,7 @@ class BattlePulseGame {
     };
     document.getElementById("btn-crouch").onclick = () => {
       this.crouching = !this.crouching;
-      if (Math.hypot(this.joyVec.x, this.joyVec.y) > 0.7) this.slidingTimer = 0.55;
+      if (Math.hypot(this.moveVel.x, this.moveVel.y) > 4.2) this.slidingTimer = 0.58;
     };
     document.getElementById("btn-reload").onclick = () => this.startReload();
     document.getElementById("btn-grenade").onclick = () => this.throwGrenade();
@@ -1712,10 +1913,18 @@ class BattlePulseGame {
       if (ok) {
         this.config.characterId = "custom_glb";
         saveLocalPrefs({ characterId: "custom_glb" });
+        const wlChar = document.getElementById("wl-char");
+        if (wlChar) wlChar.value = "custom_glb";
         this.updateCharBadge();
         this.renderCharPicker();
         if (this.running) this.rebuildLocalPlayerRig();
-        this.showPrompt("GLB ✓ " + f.name, 2000);
+        const info = getLastGlbAnimationInfo();
+        const animLabel = info.hasLocomotionClip
+          ? "مشي/جري مدمج"
+          : "مشي/جري تلقائي";
+        this.showPrompt(`GLB ✓ ${f.name} (${animLabel})`, 2600);
+        const wlStatus = document.getElementById("wl-glb-status");
+        if (wlStatus) wlStatus.textContent = `✓ ${f.name} — ${animLabel}`;
       }
     };
     document.getElementById("file-glb-input").onchange = handleGlbFile;

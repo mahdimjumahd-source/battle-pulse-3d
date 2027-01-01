@@ -358,55 +358,127 @@ body.ultra-bloom #game-root::after {
   background: rgba(0, 229, 255, 0.22);
 }
 
-/* Touch Controls */
+/* Touch Controls (Pro Free Fire / PUBG Mobile Layout) */
 #touch-controls {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 10;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
 #joystick-zone {
   position: absolute;
-  bottom: 92px;
-  left: max(16px, env(safe-area-inset-left));
-  width: 145px;
-  height: 145px;
+  bottom: 72px;
+  left: 0;
+  width: 44%;
+  height: 54%;
   pointer-events: auto;
-  transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1), bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  touch-action: none;
 }
 #joystick-base {
-  width: 116px;
-  height: 116px;
+  position: absolute;
+  left: max(28px, env(safe-area-inset-left) + 20px);
+  bottom: 34px;
+  width: 118px;
+  height: 118px;
   border-radius: 50%;
-  border: 2px solid rgba(0, 229, 255, 0.45);
-  background: rgba(6, 11, 21, 0.35);
-  position: relative;
-  margin: 14px;
+  border: 2px solid rgba(0, 229, 255, 0.5);
+  background: radial-gradient(circle, rgba(0, 229, 255, 0.12) 0%, rgba(6, 11, 21, 0.42) 72%);
+  backdrop-filter: blur(4px);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+  opacity: 0.78;
+}
+#joystick-base.active { opacity: 1; }
+#joystick-base.sprint-active {
+  border-color: #ffca28;
+  box-shadow: 0 0 22px rgba(255, 202, 40, 0.55), inset 0 0 16px rgba(255, 160, 0, 0.25);
+}
+#joystick-sprint-ring {
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 2px dashed rgba(255, 202, 40, 0);
+  pointer-events: none;
+  transition: border-color 0.18s ease, transform 0.2s ease;
+}
+#joystick-base.sprint-active #joystick-sprint-ring {
+  border-color: rgba(255, 202, 40, 0.85);
+  animation: sprintSpin 3.2s linear infinite;
+}
+@keyframes sprintSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 #joystick-knob {
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
-  background: rgba(0, 229, 255, 0.72);
+  background: radial-gradient(circle at 35% 35%, #84ffff, rgba(0, 229, 255, 0.72));
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 4px 14px rgba(0, 229, 255, 0.45);
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+#joystick-base.sprint-active #joystick-knob {
+  background: radial-gradient(circle at 35% 35%, #fff59d, #ff9800);
+  box-shadow: 0 4px 16px rgba(255, 167, 38, 0.7);
+}
+.left-touch-actions {
+  position: absolute;
+  bottom: 244px;
+  left: max(22px, env(safe-area-inset-left) + 14px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  pointer-events: none;
+  transition: bottom 0.25s ease, left 0.25s ease;
+}
+.left-touch-actions .t-btn {
+  position: relative;
+  right: auto;
+  bottom: auto;
+}
+.t-fire-left {
+  width: 54px;
+  height: 54px;
+  background: rgba(255, 90, 54, 0.78);
+  border-color: rgba(255, 209, 128, 0.85);
+  font-size: 20px;
+}
+.t-sprint {
+  width: 48px;
+  height: 48px;
+  background: rgba(13, 21, 38, 0.68);
+  border-color: rgba(255, 202, 40, 0.65);
+  color: #ffd54f;
+  font-size: 18px;
+}
+.t-sprint.active {
+  background: rgba(255, 193, 7, 0.88);
+  border-color: #fff8e1;
+  color: #060b15;
+  box-shadow: 0 0 18px rgba(255, 193, 7, 0.72);
 }
 #aim-zone {
   position: absolute;
-  top: 68px;
-  bottom: 72px;
+  top: 64px;
+  bottom: 70px;
   right: 0;
   width: 58%;
   pointer-events: auto;
+  touch-action: none;
 }
 .touch-buttons {
   position: absolute;
-  bottom: 94px;
-  right: max(16px, env(safe-area-inset-right));
-  width: 164px;
-  height: 164px;
+  bottom: 92px;
+  right: max(14px, env(safe-area-inset-right));
+  width: 196px;
+  height: 196px;
   pointer-events: none;
   transition: right 0.28s cubic-bezier(0.22, 1, 0.36, 1), bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -414,31 +486,36 @@ body.ultra-bloom #game-root::after {
   pointer-events: auto;
   position: absolute;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.32);
-  background: rgba(13, 21, 38, 0.65);
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  background: rgba(13, 21, 38, 0.62);
+  backdrop-filter: blur(6px);
   color: #fff;
   font-size: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  touch-action: none;
 }
-.t-btn:active { transform: scale(0.92); background: rgba(0, 229, 255, 0.45); }
+.t-btn:active { transform: scale(0.91); background: rgba(0, 229, 255, 0.45); }
 .t-fire {
-  width: 66px;
-  height: 66px;
-  right: 12px;
+  width: 74px;
+  height: 74px;
+  right: 10px;
   bottom: 18px;
-  background: rgba(255, 90, 54, 0.85);
-  border-color: #ffd180;
-  font-size: 24px;
+  background: radial-gradient(circle at 35% 30%, #ff8a65, rgba(255, 61, 0, 0.92));
+  border-color: #ffe082;
+  font-size: 27px;
+  box-shadow: 0 0 22px rgba(255, 90, 54, 0.52);
 }
+.t-fire:active { background: radial-gradient(circle at 35% 30%, #ffd54f, #ff3d00); }
 .t-small { width: 48px; height: 48px; font-size: 17px; }
-.t-ads { right: 92px; bottom: 26px; }
-.t-jump { right: 20px; bottom: 98px; }
-.t-crouch { right: 86px; bottom: 86px; }
-.t-reload { right: 126px; bottom: 52px; font-size: 15px; }
-.t-grenade { right: 64px; bottom: 132px; font-size: 16px; }
-.t-cam { right: 122px; bottom: 116px; font-size: 15px; border-color: rgba(0, 229, 255, 0.7); }
+.t-ads { right: 98px; bottom: 20px; border-color: rgba(0, 229, 255, 0.65); }
+.t-jump { right: 16px; bottom: 106px; }
+.t-crouch { right: 86px; bottom: 84px; }
+.t-reload { right: 148px; bottom: 60px; font-size: 16px; }
+.t-grenade { right: 68px; bottom: 140px; font-size: 16px; }
+.t-cam { right: 132px; bottom: 124px; font-size: 15px; border-color: rgba(0, 229, 255, 0.72); }
 
 /* Modals */
 .modal-backdrop {
@@ -571,15 +648,27 @@ body.ultra-bloom #game-root::after {
 
   /* Controls placed cleanly in the lower zone for one-hand / portrait play */
   #joystick-zone {
-    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 126px);
-    left: max(8px, env(safe-area-inset-left));
-    transform: scale(0.92);
-    transform-origin: bottom left;
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 114px);
+    left: 0;
+    width: 48%;
+    height: 44%;
+  }
+  #joystick-base {
+    left: max(18px, env(safe-area-inset-left) + 10px);
+    bottom: 18px;
+    width: 108px;
+    height: 108px;
+  }
+  .left-touch-actions {
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 266px);
+    left: max(14px, env(safe-area-inset-left) + 8px);
+    flex-direction: row;
+    gap: 10px;
   }
   .touch-buttons {
-    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 124px);
-    right: max(8px, env(safe-area-inset-right));
-    transform: scale(0.92);
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 120px);
+    right: max(6px, env(safe-area-inset-right));
+    transform: scale(0.9);
     transform-origin: bottom right;
   }
 
@@ -607,17 +696,25 @@ body.ultra-bloom #game-root::after {
   }
   /* Side-mounted controls: Joystick left, Action buttons right */
   #joystick-zone {
-    bottom: max(84px, env(safe-area-inset-bottom) + 74px);
-    left: max(22px, env(safe-area-inset-left) + 12px);
+    bottom: max(68px, env(safe-area-inset-bottom) + 56px);
+    left: 0;
+    width: 42%;
+    height: 60%;
+  }
+  .left-touch-actions {
+    bottom: max(196px, env(safe-area-inset-bottom) + 186px);
+    left: max(22px, env(safe-area-inset-left) + 14px);
+    flex-direction: row;
+    gap: 12px;
   }
   .touch-buttons {
-    bottom: max(84px, env(safe-area-inset-bottom) + 74px);
-    right: max(22px, env(safe-area-inset-right) + 12px);
+    bottom: max(76px, env(safe-area-inset-bottom) + 64px);
+    right: max(18px, env(safe-area-inset-right) + 10px);
   }
   #aim-zone {
-    top: 64px;
-    bottom: 64px;
-    width: 62%;
+    top: 62px;
+    bottom: 62px;
+    width: 60%;
   }
 }
 
@@ -631,13 +728,21 @@ body.ultra-bloom #game-root::after {
   }
   [dir="rtl"] .minimap-wrap { transform-origin: top right; }
   #joystick-zone {
-    bottom: max(64px, env(safe-area-inset-bottom) + 56px);
-    transform: scale(0.86);
-    transform-origin: bottom left;
+    bottom: max(56px, env(safe-area-inset-bottom) + 48px);
+  }
+  #joystick-base {
+    left: max(18px, env(safe-area-inset-left) + 10px);
+    bottom: 14px;
+    width: 102px;
+    height: 102px;
+  }
+  .left-touch-actions {
+    bottom: max(154px, env(safe-area-inset-bottom) + 148px);
+    left: max(18px, env(safe-area-inset-left) + 10px);
   }
   .touch-buttons {
-    bottom: max(64px, env(safe-area-inset-bottom) + 56px);
-    transform: scale(0.86);
+    bottom: max(58px, env(safe-area-inset-bottom) + 50px);
+    transform: scale(0.84);
     transform-origin: bottom right;
   }
   .hud-card { min-width: 118px; padding: 6px 10px; }
@@ -648,8 +753,8 @@ body.ultra-bloom #game-root::after {
 
 @media (max-width: 390px) and (orientation: portrait) {
   .minimap-wrap { transform: scale(0.7); }
-  #joystick-zone { transform: scale(0.82); }
-  .touch-buttons { transform: scale(0.82); }
+  #joystick-base { width: 98px; height: 98px; }
+  .touch-buttons { transform: scale(0.8); }
   .hud-card { min-width: 108px; padding: 6px 8px; }
 }
 

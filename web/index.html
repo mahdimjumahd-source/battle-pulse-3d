@@ -135,22 +135,27 @@
         </div>
       </div>
 
-      <!-- Touch Controls (Mobile / Tablet) -->
+      <!-- Touch Controls (Pro Free Fire / PUBG Mobile Layout) -->
       <div id="touch-controls">
         <div id="joystick-zone">
           <div id="joystick-base">
+            <div id="joystick-sprint-ring"></div>
             <div id="joystick-knob"></div>
           </div>
         </div>
+        <div class="left-touch-actions">
+          <button id="btn-fire-left" class="t-btn t-fire-left" aria-label="Fire Left">🔥</button>
+          <button id="btn-sprint" class="t-btn t-sprint" aria-label="Sprint Lock">⚡</button>
+        </div>
         <div id="aim-zone"></div>
         <div class="touch-buttons">
-          <button id="btn-fire" class="t-btn t-fire">🔥</button>
-          <button id="btn-ads" class="t-btn t-small t-ads">⊕</button>
-          <button id="btn-jump" class="t-btn t-small t-jump">⤒</button>
-          <button id="btn-crouch" class="t-btn t-small t-crouch">⇣</button>
-          <button id="btn-reload" class="t-btn t-small t-reload">↻</button>
-          <button id="btn-grenade" class="t-btn t-small t-grenade">💣</button>
-          <button id="btn-camera-touch" class="t-btn t-small t-cam">🎥</button>
+          <button id="btn-fire" class="t-btn t-fire" aria-label="Fire">🔥</button>
+          <button id="btn-ads" class="t-btn t-small t-ads" aria-label="ADS">⊕</button>
+          <button id="btn-jump" class="t-btn t-small t-jump" aria-label="Jump">⤒</button>
+          <button id="btn-crouch" class="t-btn t-small t-crouch" aria-label="Crouch">⇣</button>
+          <button id="btn-reload" class="t-btn t-small t-reload" aria-label="Reload">↻</button>
+          <button id="btn-grenade" class="t-btn t-small t-grenade" aria-label="Grenade">💣</button>
+          <button id="btn-camera-touch" class="t-btn t-small t-cam" aria-label="Camera">🎥</button>
         </div>
       </div>
     </div>
@@ -281,82 +286,173 @@
     <div id="web-lobby" class="modal-backdrop hidden">
       <div class="modal-card web-lobby-card">
         <h1 id="wl-title">نبض المعركة — Battle Pulse 3D</h1>
-        <p id="wl-sub">نسخة الويب المستقلة • Three.js + GLTFLoader</p>
-        <div class="wl-grid">
-          <label><span id="wl-map-lbl">الخريطة</span>
-            <select id="wl-map">
-              <option value="city">المدينة (City)</option>
-              <option value="desert">الصحراء (Desert)</option>
-              <option value="factory">المصنع (Factory)</option>
-            </select>
-          </label>
-          <label><span id="wl-mode-lbl">النمط</span>
-            <select id="wl-mode">
-              <option value="deathmatch">قتال الفرق (Deathmatch)</option>
-              <option value="capture">احتلال العلم (CTF)</option>
-              <option value="defuse">تفكيك القنبلة (Defuse)</option>
-              <option value="survival">البقاء (Survival)</option>
-            </select>
-          </label>
-          <label><span id="wl-char-lbl">الشخصية</span>
-            <select id="wl-char">
-              <option value="voxel">مقاتل ماين كرفت (Voxel/GLB)</option>
-              <option value="soldier">الجندي التكتيكي (Soldier)</option>
-              <option value="robot">الأندرويد الآلي (Robot)</option>
-              <option value="striker">المقاتل السريع (Striker)</option>
-              <option value="custom_glb">مجسم GLB مخصص</option>
-            </select>
-          </label>
-          <label><span id="wl-cam-lbl">المنظور</span>
-            <select id="wl-camera">
-              <option value="fps">FPS (منظور أول)</option>
-              <option value="tpp">TPP (منظور ثالث)</option>
-            </select>
-          </label>
-          <label><span id="wl-render-lbl">العرض</span>
-            <select id="wl-render-style">
-              <option value="3d">3D / GLB</option>
-              <option value="2d">2D Sprites</option>
-            </select>
-          </label>
-          <label><span id="wl-quality-lbl">الجودة</span>
-            <select id="wl-quality">
-              <option value="low">Low</option>
-              <option value="medium" selected>Medium</option>
-              <option value="high">High</option>
-              <option value="ultra">Ultra</option>
-            </select>
-          </label>
-          <label><span id="wl-target-lbl">الحد الأقصى</span>
-            <select id="wl-target">
-              <option value="20">20</option>
-              <option value="35" selected>35</option>
-              <option value="50">50</option>
-            </select>
-          </label>
-          <label><span id="wl-diff-lbl">الصعوبة</span>
-            <select id="wl-diff">
-              <option value="easy">سهل</option>
-              <option value="normal" selected>متوسط</option>
-              <option value="hard">صعب</option>
-              <option value="impossible">مستحيل</option>
-            </select>
-          </label>
-          <label><span id="wl-bots-lbl">عدد البوتات</span>
-            <select id="wl-bots">
-              <option value="5">5</option>
-              <option value="6">6</option>
-              <option value="7" selected>7</option>
-              <option value="8">8</option>
-              <option value="10">10</option>
-            </select>
-          </label>
+        <p id="wl-sub">نسخة الويب المستقلة • Three.js + GLTFLoader + أونلاين 5v5</p>
+
+        <div class="wl-tabs">
+          <button id="wl-tab-solo" class="wl-tab active" type="button">لعب فردي (بوتات)</button>
+          <button id="wl-tab-online" class="wl-tab" type="button">أونلاين 5v5 (حقيقي)</button>
         </div>
-        <label class="upload-glb-btn">
-          <span>استيراد مجسم ماين كرفت (.GLB)</span>
-          <input id="wl-glb-input" type="file" accept=".glb,.gltf" hidden />
-        </label>
-        <button id="wl-start" class="primary-btn">بدء اللعب الآن</button>
+
+        <!-- Solo Panel -->
+        <div id="wl-panel-solo" class="wl-panel">
+          <div class="wl-grid">
+            <label><span id="wl-map-lbl">الخريطة</span>
+              <select id="wl-map">
+                <option value="city">المدينة (City)</option>
+                <option value="desert">الصحراء (Desert)</option>
+                <option value="factory">المصنع (Factory)</option>
+              </select>
+            </label>
+            <label><span id="wl-mode-lbl">النمط</span>
+              <select id="wl-mode">
+                <option value="deathmatch">قتال الفرق (Deathmatch)</option>
+                <option value="capture">احتلال العلم (CTF)</option>
+                <option value="defuse">تفكيك القنبلة (Defuse)</option>
+                <option value="survival">البقاء (Survival)</option>
+              </select>
+            </label>
+            <label><span id="wl-char-lbl">الشخصية</span>
+              <select id="wl-char">
+                <option value="voxel">مقاتل ماين كرفت (Voxel/GLB)</option>
+                <option value="soldier">الجندي التكتيكي (Soldier)</option>
+                <option value="robot">الأندرويد الآلي (Robot)</option>
+                <option value="striker">المقاتل السريع (Striker)</option>
+                <option value="custom_glb">مجسم GLB مخصص</option>
+              </select>
+            </label>
+            <label><span id="wl-cam-lbl">المنظور</span>
+              <select id="wl-camera">
+                <option value="fps">FPS (منظور أول)</option>
+                <option value="tpp">TPP (منظور ثالث)</option>
+              </select>
+            </label>
+            <label><span id="wl-render-lbl">العرض</span>
+              <select id="wl-render-style">
+                <option value="3d">3D / GLB</option>
+                <option value="2d">2D Sprites</option>
+              </select>
+            </label>
+            <label><span id="wl-quality-lbl">الجودة</span>
+              <select id="wl-quality">
+                <option value="low">Low</option>
+                <option value="medium" selected>Medium</option>
+                <option value="high">High</option>
+                <option value="ultra">Ultra</option>
+              </select>
+            </label>
+            <label><span id="wl-target-lbl">الحد الأقصى</span>
+              <select id="wl-target">
+                <option value="20">20</option>
+                <option value="35" selected>35</option>
+                <option value="50">50</option>
+              </select>
+            </label>
+            <label><span id="wl-diff-lbl">الصعوبة</span>
+              <select id="wl-diff">
+                <option value="easy">سهل</option>
+                <option value="normal" selected>متوسط</option>
+                <option value="hard">صعب</option>
+                <option value="impossible">مستحيل</option>
+              </select>
+            </label>
+            <label><span id="wl-bots-lbl">عدد البوتات</span>
+              <select id="wl-bots">
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7" selected>7</option>
+                <option value="8">8</option>
+                <option value="10">10</option>
+              </select>
+            </label>
+          </div>
+          <label class="upload-glb-btn">
+            <span>استيراد مجسم ماين كرفت (.GLB)</span>
+            <input id="wl-glb-input" type="file" accept=".glb,.gltf" hidden />
+          </label>
+          <div id="wl-glb-status" class="wl-hint"></div>
+          <button id="wl-start" class="primary-btn">بدء اللعب الآن</button>
+        </div>
+
+        <!-- Online 5v5 Panel (real Firebase Auth + Firestore shared with Android) -->
+        <div id="wl-panel-online" class="wl-panel hidden">
+          <div class="wl-note">بدون أي بوتات — العب مع أصدقائك على الويب أو Android بنفس رمز الغرفة!</div>
+
+          <div id="wl-online-auth-box" class="wl-online-box">
+            <p class="wl-hint">سجّل الدخول بحساب Google لإنشاء غرفة أو الانضمام لغرفة أصدقائك.</p>
+            <button id="wl-google-signin" class="primary-btn" type="button">تسجيل الدخول بـ Google</button>
+          </div>
+
+          <div id="wl-online-lobby-box" class="wl-online-box hidden">
+            <div class="wl-profile-row">
+              <span id="wl-user-badge" class="wl-user-badge">—</span>
+              <button id="wl-google-signout" class="secondary-btn wl-mini-btn" type="button">خروج</button>
+            </div>
+
+            <div id="wl-room-setup" class="wl-online-sub">
+              <div class="wl-grid">
+                <label><span>الخريطة</span>
+                  <select id="wl-on-map">
+                    <option value="city">المدينة (City)</option>
+                    <option value="desert">الصحراء (Desert)</option>
+                    <option value="factory">المصنع (Factory)</option>
+                  </select>
+                </label>
+                <label><span>النمط</span>
+                  <select id="wl-on-mode">
+                    <option value="deathmatch">قتال الفرق (Deathmatch)</option>
+                    <option value="capture">احتلال العلم (CTF)</option>
+                    <option value="defuse">تفكيك القنبلة (Defuse)</option>
+                  </select>
+                </label>
+                <label><span>الحد الأقصى</span>
+                  <select id="wl-on-target">
+                    <option value="20">20</option>
+                    <option value="35" selected>35</option>
+                    <option value="50">50</option>
+                  </select>
+                </label>
+                <label><span>أقصى عدد لاعبين</span>
+                  <select id="wl-on-max">
+                    <option value="2">2 (1v1)</option>
+                    <option value="4">4 (2v2)</option>
+                    <option value="6">6 (3v3)</option>
+                    <option value="10" selected>10 (5v5)</option>
+                  </select>
+                </label>
+              </div>
+              <button id="wl-create-room" class="primary-btn" type="button">إنشاء غرفة أونلاين</button>
+              <div class="wl-join-row">
+                <input id="wl-join-code" class="wl-code-input" type="text" maxlength="6" placeholder="رمز الغرفة (6 أحرف)" />
+                <button id="wl-join-room" class="secondary-btn" type="button">انضمام</button>
+              </div>
+            </div>
+
+            <div id="wl-room-active" class="wl-online-sub hidden">
+              <div class="wl-room-code-bar">
+                <span id="wl-active-code" class="wl-room-code">------</span>
+                <button id="wl-copy-code" class="secondary-btn wl-mini-btn" type="button">نسخ</button>
+              </div>
+              <div id="wl-room-meta" class="wl-hint"></div>
+              <div class="wl-roster-cols">
+                <div class="wl-roster-col wl-blue-col">
+                  <div class="wl-col-title">الفريق الأزرق</div>
+                  <div id="wl-roster-blue"></div>
+                </div>
+                <div class="wl-roster-col wl-red-col">
+                  <div class="wl-col-title">الفريق الأحمر</div>
+                  <div id="wl-roster-red"></div>
+                </div>
+              </div>
+              <div class="modal-actions-grid">
+                <button id="wl-start-online" class="primary-btn" type="button">بدء المباراة</button>
+                <button id="wl-leave-room" class="danger-btn" type="button">مغادرة</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="wl-online-error" class="wl-error hidden"></div>
+        </div>
+
         <div class="modal-footer-about">صنع بواسطة Mahdi • <a href="https://www.youtube.com/@mhdy_m7006" target="_blank" rel="noopener">YouTube</a></div>
       </div>
     </div>

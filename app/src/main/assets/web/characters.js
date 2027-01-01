@@ -181,9 +181,20 @@ export function hasCustomGlb() {
   return !!cachedCustomGltf;
 }
 
-// Normalize any loaded GLB model to ~1.8m tall, grounded at y = 0, with shadows enabled
+export function getLastGlbAnimationInfo() {
+  if (!cachedCustomGltf) return { loaded: false, hasClips: false, hasLocomotionClip: false, clipCount: 0 };
+  const clips = cachedCustomGltf.animations || [];
+  const hasLocomotionClip = clips.some((c) => {
+    const n = (c.name || "").toLowerCase();
+    return n.includes("walk") || n.includes("run") || n.includes("sprint") || n.includes("jog") || n.includes("move") || n.includes("dash") || n.includes("step") || n.includes("locomotion");
+  }) || clips.length >= 2;
+  return { loaded: true, hasClips: clips.length > 0, hasLocomotionClip, clipCount: clips.length };
+}
+
+// Normalize any loaded GLB model to ~1.8m tall, grounded at y = 0, with shadows + guaranteed walk/run animation
 function normalizeGltfInstance(gltf, enableShadows) {
   const wrapper = new THREE.Group();
+  const bodyPivot = new THREE.Group();
   const scene = gltf.scene.clone(true);
 
   scene.traverse((node) => {
@@ -209,25 +220,132 @@ function normalizeGltfInstance(gltf, enableShadows) {
   scene.position.z -= center.z;
   scene.position.y -= scaledBox.min.y;
 
-  wrapper.add(scene);
+  const baseSceneY = scene.position.y;
+  bodyPivot.add(scene);
+  wrapper.add(bodyPivot);
 
+  // 1) Smart AnimationMixer matching for built-in GLB clips
   let mixer = null;
   const actions = {};
+  let hasLocomotionClip = false;
   if (gltf.animations && gltf.animations.length > 0) {
     mixer = new THREE.AnimationMixer(scene);
     gltf.animations.forEach((clip) => {
-      const name = clip.name.toLowerCase();
+      const name = (clip.name || "").toLowerCase();
       const action = mixer.clipAction(clip);
-      if (name.includes("idle")) actions.idle = action;
-      else if (name.includes("run") || name.includes("sprint")) actions.run = action;
-      else if (name.includes("walk")) actions.walk = action;
-      else if (name.includes("shoot") || name.includes("attack") || name.includes("fire")) actions.shoot = action;
+      action.setLoop(THREE.LoopRepeat);
+      if (!actions.idle && (name.includes("idle") || name.includes("stand") || name.includes("breath"))) {
+        actions.idle = action;
+      } else if (!actions.run && (name.includes("run") || name.includes("sprint") || name.includes("jog") || name.includes("dash"))) {
+        actions.run = action;
+        hasLocomotionClip = true;
+      } else if (!actions.walk && (name.includes("walk") || name.includes("move") || name.includes("step") || name.includes("locomotion"))) {
+        actions.walk = action;
+        hasLocomotionClip = true;
+      } else if (!actions.shoot && (name.includes("shoot") || name.includes("attack") || name.includes("fire") || name.includes("aim") || name.includes("punch"))) {
+        actions.shoot = action;
+      }
     });
-    if (!actions.idle) actions.idle = mixer.clipAction(gltf.animations[0]);
+
+    // Positional fallback if clips have generic names (e.g. "Animation", "Take 001")
+    if (!actions.idle && gltf.animations[0]) actions.idle = mixer.clipAction(gltf.animations[0]);
+    if (!actions.walk && gltf.animations.length >= 2) {
+      const second = mixer.clipAction(gltf.animations[1]);
+      if (second !== actions.idle) {
+        actions.walk = second;
+        hasLocomotionClip = true;
+      }
+    }
+    if (!actions.run && gltf.animations.length >= 3) {
+      const third = mixer.clipAction(gltf.animations[2]);
+      if (third !== actions.idle && third !== actions.walk) {
+        actions.run = third;
+        hasLocomotionClip = true;
+      }
+    }
+    // Reuse walk clip at higher speed for run (and vice versa) if only one locomotion clip exists
+    if (!actions.run && actions.walk) actions.run = actions.walk;
+    if (!actions.walk && actions.run) actions.walk = actions.run;
+
     if (actions.idle) actions.idle.play();
   }
 
-  return { group: wrapper, mixer, actions, procedural: null };
+  // 2) Auto-detect limb bones/meshes for procedural walk/run when GLB lacks locomotion clips
+  const limbRig = {
+    leftLegs: [],
+    rightLegs: [],
+    leftArms: [],
+    rightArms: [],
+    heads: [],
+    spines: [],
+    hasLimbs: false,
+  };
+
+  const recordLimb = (node, list) => {
+    list.push({ node, baseRotX: node.rotation.x, baseRotZ: node.rotation.z });
+    limbRig.hasLimbs = true;
+  };
+
+  const seenNodes = new Set();
+  scene.traverse((node) => {
+    if (!(node.isBone || (node.isGroup && node !== scene) || node.isMesh)) return;
+    if (seenNodes.has(node)) return;
+    const n = (node.name || "").toLowerCase();
+    if (!n) return;
+
+    const isLeft = n.includes("left") || /(^|[_\-.\s])l([_\-.\s]|$)/.test(n) || n.endsWith("_l") || n.endsWith(".l");
+    const isRight = n.includes("right") || /(^|[_\-.\s])r([_\-.\s]|$)/.test(n) || n.endsWith("_r") || n.endsWith(".r");
+
+    if (n.includes("head") || n.includes("neck")) {
+      seenNodes.add(node);
+      recordLimb(node, limbRig.heads);
+    } else if (n.includes("spine") || n.includes("torso") || n.includes("chest") || n.includes("waist")) {
+      seenNodes.add(node);
+      recordLimb(node, limbRig.spines);
+    } else if (n.includes("leg") || n.includes("thigh") || n.includes("foot") || n.includes("calf") || n.includes("shin") || n.includes("knee")) {
+      seenNodes.add(node);
+      if (isLeft) recordLimb(node, limbRig.leftLegs);
+      else if (isRight) recordLimb(node, limbRig.rightLegs);
+    } else if (n.includes("arm") || n.includes("shoulder") || n.includes("hand") || n.includes("elbow") || n.includes("forearm")) {
+      seenNodes.add(node);
+      if (isLeft) recordLimb(node, limbRig.leftArms);
+      else if (isRight) recordLimb(node, limbRig.rightArms);
+    }
+  });
+
+  // Fallback for unnamed multi-mesh Blockbench/Minecraft GLBs: split legs/arms by world-space Y/X bounds
+  if (!limbRig.hasLimbs) {
+    const meshes = [];
+    scene.traverse((node) => {
+      if (node.isMesh && node.parent) meshes.push(node);
+    });
+    if (meshes.length >= 4) {
+      const tempBox = new THREE.Box3();
+      const tempCenter = new THREE.Vector3();
+      meshes.forEach((m) => {
+        tempBox.setFromObject(m);
+        tempBox.getCenter(tempCenter);
+        if (tempCenter.y < 0.85 && Math.abs(tempCenter.x) > 0.05) {
+          recordLimb(m, tempCenter.x < 0 ? limbRig.leftLegs : limbRig.rightLegs);
+        } else if (tempCenter.y >= 0.85 && tempCenter.y < 1.45 && Math.abs(tempCenter.x) > 0.24) {
+          recordLimb(m, tempCenter.x < 0 ? limbRig.leftArms : limbRig.rightArms);
+        }
+      });
+    }
+  }
+
+  return {
+    group: wrapper,
+    bodyPivot,
+    glbScene: scene,
+    baseSceneY,
+    mixer,
+    actions,
+    activeAction: actions.idle || null,
+    hasLocomotionClip,
+    limbRig,
+    procedural: null,
+  };
 }
 
 // Create articulated procedural 3D character (~1.8m tall) for instant display & fallback
@@ -410,15 +528,85 @@ export function createCharacterRig(charId, team = "red", enableShadows = true, r
       rig.sprite.position.y = rig.baseHeight / 2 + bob;
       return;
     }
-    if (rig.mixer) {
-      rig.mixer.update(dt);
-      const target = state === "run" ? rig.actions.run : state === "walk" ? rig.actions.walk : state === "shoot" ? rig.actions.shoot : rig.actions.idle;
-      if (target && !target.isRunning()) {
-        Object.values(rig.actions).forEach((a) => a !== target && a.fadeOut(0.15));
-        target.reset().fadeIn(0.15).play();
+
+    // 1) GLB with AnimationMixer and/or auto-detected limbs + full-body locomotion fallback
+    if (rig.mixer || rig.limbRig || rig.bodyPivot) {
+      if (rig.mixer) {
+        const isMoving = state === "walk" || state === "run";
+        let target = state === "run" ? rig.actions.run : state === "walk" ? rig.actions.walk : state === "shoot" ? rig.actions.shoot : rig.actions.idle;
+        if (!target && isMoving) target = rig.actions.walk || rig.actions.run || rig.actions.idle;
+        if (!target) target = rig.actions.idle;
+
+        if (target && rig.activeAction !== target) {
+          if (rig.activeAction) rig.activeAction.fadeOut(0.18);
+          target.reset().fadeIn(0.18).play();
+          rig.activeAction = target;
+        }
+        if (target) {
+          const sharedClip = rig.actions.walk && rig.actions.walk === rig.actions.run;
+          target.timeScale = state === "run" ? (sharedClip ? 1.45 : 1.15) : state === "walk" ? 1.0 : state === "shoot" ? 1.25 : 1.0;
+        }
+        rig.mixer.update(dt);
       }
-      if (!rig.actions.walk && (state === "walk" || state === "run")) {
-        rig.group.position.y = Math.abs(Math.sin(phase * 10)) * 0.08;
+
+      // Guaranteed visible walk/run motion when GLB has no locomotion clips
+      if (!rig.hasLocomotionClip) {
+        const lr = rig.limbRig;
+        const bp = rig.bodyPivot;
+        const smooth = Math.min(1, dt * 12);
+
+        if (state === "walk" || state === "run") {
+          const isRun = state === "run";
+          const freq = isRun ? 13.5 : 8.5;
+          const swing = isRun ? 0.68 : 0.42;
+          const s = Math.sin(phase * freq);
+          const bounce = Math.abs(Math.sin(phase * freq)) * (isRun ? 0.11 : 0.055);
+          const lean = isRun ? 0.14 : 0.06;
+          const sway = Math.cos(phase * freq) * (isRun ? 0.055 : 0.025);
+
+          if (lr && lr.hasLimbs) {
+            lr.leftLegs.forEach((l) => { l.node.rotation.x = l.baseRotX + s * swing; });
+            lr.rightLegs.forEach((l) => { l.node.rotation.x = l.baseRotX - s * swing; });
+            lr.leftArms.forEach((l) => { l.node.rotation.x = l.baseRotX - s * swing * 0.78; });
+            lr.rightArms.forEach((l) => { l.node.rotation.x = l.baseRotX + s * swing * 0.78; });
+            lr.spines.forEach((sp) => { sp.node.rotation.x = sp.baseRotX + lean * 0.5; });
+            lr.heads.forEach((h) => { h.node.rotation.z = h.baseRotZ + sway * 0.4; });
+          }
+          if (bp) {
+            bp.position.y += (bounce - bp.position.y) * smooth;
+            bp.rotation.x += (lean - bp.rotation.x) * smooth;
+            bp.rotation.z += (sway - bp.rotation.z) * smooth;
+          }
+        } else if (state === "shoot") {
+          if (lr && lr.hasLimbs) {
+            lr.leftLegs.forEach((l) => { l.node.rotation.x += (l.baseRotX - l.node.rotation.x) * smooth; });
+            lr.rightLegs.forEach((l) => { l.node.rotation.x += (l.baseRotX - l.node.rotation.x) * smooth; });
+            lr.rightArms.forEach((l) => { l.node.rotation.x = l.baseRotX - 1.15 + Math.sin(phase * 26) * 0.08; });
+            lr.leftArms.forEach((l) => { l.node.rotation.x += (l.baseRotX - 0.35 - l.node.rotation.x) * smooth; });
+          }
+          if (bp) {
+            const recoilBack = -0.04 + Math.sin(phase * 24) * 0.025;
+            bp.position.y += (0 - bp.position.y) * smooth;
+            bp.rotation.x += (recoilBack - bp.rotation.x) * smooth;
+            bp.rotation.z += (0 - bp.rotation.z) * smooth;
+          }
+        } else {
+          // Subtle idle breathing
+          const breath = Math.sin(phase * 2.4) * 0.014;
+          if (lr && lr.hasLimbs) {
+            lr.leftLegs.forEach((l) => { l.node.rotation.x += (l.baseRotX - l.node.rotation.x) * smooth; });
+            lr.rightLegs.forEach((l) => { l.node.rotation.x += (l.baseRotX - l.node.rotation.x) * smooth; });
+            lr.leftArms.forEach((l) => { l.node.rotation.x += (l.baseRotX + breath * 2 - l.node.rotation.x) * smooth; });
+            lr.rightArms.forEach((l) => { l.node.rotation.x += (l.baseRotX - breath * 2 - l.node.rotation.x) * smooth; });
+            lr.spines.forEach((sp) => { sp.node.rotation.x += (sp.baseRotX - sp.node.rotation.x) * smooth; });
+            lr.heads.forEach((h) => { h.node.rotation.z += (h.baseRotZ - h.node.rotation.z) * smooth; });
+          }
+          if (bp) {
+            bp.position.y += (Math.max(0, breath) - bp.position.y) * smooth;
+            bp.rotation.x += (0 - bp.rotation.x) * smooth;
+            bp.rotation.z += (0 - bp.rotation.z) * smooth;
+          }
+        }
       }
       return;
     }
