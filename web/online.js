@@ -119,6 +119,27 @@ export class WebOnlineManager {
     }
   }
 
+  async updateDisplayName(newName) {
+    if (!this.user) return;
+    const clean = String(newName || "").trim().slice(0, 20);
+    if (!clean) return;
+    const uid = this.user.uid;
+    try {
+      await updateDoc(doc(this.db, "players", uid), {
+        displayName: clean,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {}
+    if (this.activeRoomCode) {
+      try {
+        await updateDoc(doc(this.db, "rooms", this.activeRoomCode), {
+          [`roster.${uid}.name`]: clean,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {}
+    }
+  }
+
   async createRoom({ mapId = "city", modeId = "deathmatch", language = "ar", maxPlayers = 10, targetScore = 35, characterId = "voxel" }) {
     if (!this.user) throw new Error("سجّل الدخول عبر Google للعب أونلاين");
     const uid = this.user.uid;

@@ -91,13 +91,12 @@ fun GameWebViewScreen(
             @JavascriptInterface
             fun requestInitialConfig() {
                 scope.launch {
-                    val glbBase64 = viewModel.readCustomGlbBase64()
                     val cfgJson = JSONObject().apply {
                         put("isOnline", launchConfig.isOnline)
                         put("roomCode", launchConfig.roomCode)
                         put("mapId", launchConfig.mapId)
                         put("modeId", launchConfig.modeId)
-                        put("characterId", launchConfig.characterId)
+                        put("characterId", if (launchConfig.characterId == "custom_glb") "voxel" else launchConfig.characterId)
                         put("playerTeam", launchConfig.playerTeam)
                         put("playerName", profile.displayName)
                         put("isHost", launchConfig.isHost)
@@ -114,21 +113,37 @@ fun GameWebViewScreen(
                         put("botDifficulty", launchConfig.botDifficulty)
                         put("botCount", launchConfig.botCount)
                         put("myUid", profile.userId)
+                        put("savedSkins", viewModel.buildSkinsJsonForWeb())
+                        put("activeSkinId", viewModel.activeSkinId.value)
                     }.toString()
 
                     webViewRef?.post {
-                        if (!glbBase64.isNullOrBlank()) {
-                            webViewRef?.evaluateJavascript(
-                                "window.BattlePulseBridge && window.BattlePulseBridge.loadCustomGlbBase64(${JSONObject.quote(glbBase64)});",
-                                null
-                            )
-                        }
                         webViewRef?.evaluateJavascript(
                             "window.BattlePulseBridge && window.BattlePulseBridge.configureAndStart(${JSONObject.quote(cfgJson)});",
                             null
                         )
                     }
                 }
+            }
+
+            @JavascriptInterface
+            fun saveDisplayName(name: String) {
+                viewModel.updateDisplayName(name)
+            }
+
+            @JavascriptInterface
+            fun saveSkinFromWeb(id: String, name: String, dataUrl: String, thumbUrl: String) {
+                viewModel.saveSkinFromWeb(id, name, dataUrl, thumbUrl)
+            }
+
+            @JavascriptInterface
+            fun selectActiveSkin(skinId: String) {
+                viewModel.selectActiveSkin(skinId)
+            }
+
+            @JavascriptInterface
+            fun deleteSkin(skinId: String) {
+                viewModel.deleteSkin(skinId)
             }
 
             @JavascriptInterface
@@ -233,7 +248,7 @@ fun GameWebViewScreen(
                         if (urlStr.startsWith("$VIRTUAL_ORIGIN/sprites/")) {
                             val name = url.lastPathSegment?.substringBeforeLast('.') ?: return null
                             val resId = when (name) {
-                                "voxel", "custom_glb" -> com.example.R.drawable.img_char_voxel_1798754242420
+                                "voxel", "custom_skin" -> com.example.R.drawable.img_char_voxel_1798754242420
                                 "soldier" -> com.example.R.drawable.img_char_soldier_1798754242930
                                 "robot" -> com.example.R.drawable.img_char_robot_1798754244115
                                 "striker" -> com.example.R.drawable.img_char_striker_1798754243160
@@ -254,8 +269,6 @@ fun GameWebViewScreen(
                                     assetPath.endsWith(".html") -> "text/html"
                                     assetPath.endsWith(".js") -> "text/javascript"
                                     assetPath.endsWith(".css") -> "text/css"
-                                    assetPath.endsWith(".glb") -> "model/gltf-binary"
-                                    assetPath.endsWith(".gltf") -> "model/gltf+json"
                                     assetPath.endsWith(".png") -> "image/png"
                                     assetPath.endsWith(".jpg") -> "image/jpeg"
                                     else -> "application/octet-stream"

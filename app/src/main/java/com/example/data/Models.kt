@@ -23,7 +23,7 @@ data class PlayerProfile(
     val matchesPlayed: Long = 0L,
     val headshots: Long = 0L,
     val unlockedWeapons: List<String> = listOf("pistol", "rifle", "smg", "sniper", "launcher"),
-    val unlockedCharacters: List<String> = listOf("voxel", "soldier", "robot", "striker", "custom_glb"),
+    val unlockedCharacters: List<String> = listOf("voxel", "soldier", "robot", "striker", "custom_skin"),
     val language: String = "ar",
     val quality: String = "medium",
     val sensitivity: Double = 1.0,
@@ -203,14 +203,14 @@ object GameCatalog {
             accentHex = 0xFFFF5A36,
         ),
         CharacterOption(
-            id = "custom_glb",
+            id = "custom_skin",
             nameKey = "char_custom_name",
             descKey = "char_custom_desc",
             tagKey = "char_custom_tag",
             thumbnailRes = R.drawable.img_char_voxel_1798754242420,
             speedRating = 88,
             armorRating = 85,
-            accentHex = 0xFFFFB300,
+            accentHex = 0xFF00E5FF,
         ),
     )
 

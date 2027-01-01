@@ -157,7 +157,8 @@ private fun AuthenticatedBattlePulseApp(
     val activeMatch by viewModel.activeMatch.collectAsStateWithLifecycle()
     val selectedMapId by viewModel.selectedMapId.collectAsStateWithLifecycle()
     val selectedModeId by viewModel.selectedModeId.collectAsStateWithLifecycle()
-    val hasCustomGlb by viewModel.hasCustomGlb.collectAsStateWithLifecycle()
+    val savedSkins by viewModel.savedSkins.collectAsStateWithLifecycle()
+    val activeSkinId by viewModel.activeSkinId.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
@@ -259,10 +260,13 @@ private fun AuthenticatedBattlePulseApp(
 
                                 AppTab.CHARACTERS -> CharactersTab(
                                     profile = profile,
-                                    hasCustomGlb = hasCustomGlb,
+                                    savedSkins = savedSkins,
+                                    activeSkinId = activeSkinId,
                                     onSelectCharacter = viewModel::selectCharacter,
                                     onUpdateSettings = viewModel::updateSettings,
-                                    onImportGlb = viewModel::importGlbFromUri,
+                                    onImportSkin = viewModel::importSkinFromUri,
+                                    onSelectSkin = viewModel::selectActiveSkin,
+                                    onDeleteSkin = viewModel::deleteSkin,
                                 )
 
                                 AppTab.ONLINE -> OnlineTab(
@@ -281,6 +285,7 @@ private fun AuthenticatedBattlePulseApp(
                                 AppTab.SETTINGS -> SettingsTab(
                                     profile = profile,
                                     onUpdateSettings = viewModel::updateSettings,
+                                    onUpdateDisplayName = { name -> viewModel.updateDisplayName(name) },
                                     onGoCharacters = { currentTab = AppTab.CHARACTERS },
                                     onSignOut = {
                                         signOutUser(credentialManager, scope)

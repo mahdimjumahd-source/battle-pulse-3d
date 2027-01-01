@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -40,11 +41,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +73,7 @@ import java.util.Locale
 fun SettingsTab(
     profile: PlayerProfile,
     onUpdateSettings: (Map<String, Any>) -> Unit,
+    onUpdateDisplayName: (String) -> Unit,
     onGoCharacters: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -77,6 +81,10 @@ fun SettingsTab(
     val context = LocalContext.current
     val lang = profile.language
     var showFounderAnswer by remember { mutableStateOf(false) }
+    var usernameDraft by remember(profile.displayName) { mutableStateOf(profile.displayName.take(20)) }
+    LaunchedEffect(profile.displayName) {
+        if (usernameDraft.isBlank()) usernameDraft = profile.displayName.take(20)
+    }
     var micGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -97,6 +105,51 @@ fun SettingsTab(
     ) {
         item {
             Text(Localization.t(lang, "settings_title"), style = MaterialTheme.typography.headlineMedium)
+        }
+
+        // Editable Profile / Username Card
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Person, null, tint = CyanPulse)
+                        Text(Localization.t(lang, "profile_title"), style = MaterialTheme.typography.titleMedium)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = usernameDraft,
+                            onValueChange = { if (it.length <= 20) usernameDraft = it },
+                            label = { Text(Localization.t(lang, "username_label")) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_username_input"),
+                        )
+                        Button(
+                            onClick = { onUpdateDisplayName(usernameDraft) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanPulse, contentColor = ObsidianBg),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("settings_save_username_button"),
+                        ) {
+                            Text(Localization.t(lang, "save_name"), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(
+                        text = "${usernameDraft.length}/20",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         // Character Switch Shortcut

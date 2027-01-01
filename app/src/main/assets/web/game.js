@@ -2,14 +2,44 @@ import * as THREE from "three";
 import { getLang } from "./i18n.js";
 import { SoundEngine } from "./audio.js";
 import {
+  MAX_SAVED_SKINS,
+  analyzeSkinDataUrl,
   createCharacterRig,
   createWeaponViewmodel,
-  getLastGlbAnimationInfo,
-  loadCustomGlbFromBuffer,
-  loadCustomGlbFromDataOrUrl,
+  deleteSkinEntry,
+  getActiveSkin,
+  getActiveSkinId,
+  getSavedSkins,
+  renderSkinPreview2D,
+  saveSkinEntry,
+  setActiveSkinId,
+  syncExternalSkins,
 } from "./characters.js";
 import { buildMap } from "./maps.js";
 import { ButtonLayoutEditor } from "./layoutEditor.js";
+
+// Tuned realistic movement & jump physics (identical on Mobile & Desktop)
+const PHYSICS = {
+  GRAVITY: 22.0,
+  JUMP_VELOCITY: 8.8, // peak height ≈ v²/(2g) ≈ 1.76m
+  GROUND_ACCEL: 16.0,
+  GROUND_FRICTION: 12.5,
+  AIR_ACCEL: 5.4,
+  AIR_FRICTION: 1.4,
+  SLIDE_SPEED: 14.0,
+  STEP_HEIGHT: 0.65,
+  PLAYER_RADIUS: 0.52,
+};
+
+const NAME_REGEX = /^[\p{L}\p{N}_\- ]{1,20}$/u;
+
+export function validateUsername(raw) {
+  const clean = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!clean || clean.length > 20 || !NAME_REGEX.test(clean)) {
+    return { valid: false, value: clean };
+  }
+  return { valid: true, value: clean };
+}
 
 // Weapon catalog (1-5)
 const WEAPONS = [
@@ -129,6 +159,9 @@ class BattlePulseGame {
     this.bombState = "idle";
     this.bombTimer = 0;
     this.targetScore = this.config.targetScore;
+    this.landingDip = 0;
+    this.pendingSkin = null;
+    this.dustPuffs = [];
 
     // Entities
     this.bots = []; // ONLY used in single-player! Always [] in online mode.
@@ -205,12 +238,20 @@ class BattlePulseGame {
       configureAndStart: async (jsonStr) => {
         try {
           const cfg = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
+          if (cfg.characterId === "custom_glb") cfg.characterId = "voxel";
+          if (Array.isArray(cfg.savedSkins)) {
+            syncExternalSkins(cfg.savedSkins, cfg.activeSkinId || "");
+          } else if (typeof cfg.activeSkinId === "string" && cfg.activeSkinId) {
+            setActiveSkinId(cfg.activeSkinId);
+          }
+          delete cfg.savedSkins;
           this.config = { ...this.config, ...cfg };
           this.targetScore = [20, 35, 50].includes(Number(this.config.targetScore)) ? Number(this.config.targetScore) : 35;
           this.config.botCount = Math.max(5, Math.min(10, Number(this.config.botCount) || 7));
           this.camTransition = this.config.cameraMode === "tpp" ? 1 : 0;
           saveLocalPrefs({
             language: this.config.language,
+            playerName: this.config.playerName,
             characterId: this.config.characterId,
             quality: this.config.quality,
             cameraMode: this.config.cameraMode,
@@ -238,22 +279,21 @@ class BattlePulseGame {
           console.warn("onRoomUpdate failed", err);
         }
       },
-      loadCustomGlbBase64: async (base64Data) => {
-        if (!base64Data) return false;
-        try {
-          const binary = atob(base64Data);
-          const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          const loaded = await loadCustomGlbFromBuffer(bytes.buffer);
-          if (loaded) {
-            this.config.characterId = "custom_glb";
-            this.updateCharBadge();
-            return true;
-          }
-        } catch (e) {
-          console.warn("GLB base64 load failed", e);
+      setDisplayName: (name) => {
+        const res = validateUsername(name);
+        if (res.valid) {
+          this.config.playerName = res.value;
+          saveLocalPrefs({ playerName: res.value });
+          this.updatePlayerNameUi();
         }
-        return false;
+      },
+      setSkinsData: (jsonStr, activeId = "") => {
+        try {
+          const list = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
+          syncExternalSkins(Array.isArray(list) ? list : [], activeId);
+          this.renderSavedSkinsUI();
+          if (this.running) this.rebuildLocalPlayerRig();
+        } catch {}
       },
       setLanguage: (lang) => {
         this.config.language = lang;
@@ -266,10 +306,12 @@ class BattlePulseGame {
     document.getElementById("loader-fill").style.width = "65%";
     if (!this.initRenderer()) return;
 
+    if (this.config.characterId === "custom_glb") {
+      this.config.characterId = "voxel";
+      saveLocalPrefs({ characterId: "voxel" });
+    }
     this.applyUiPrefs();
 
-    // Check if a bundled minecraft_character.glb exists in ./models/
-    await loadCustomGlbFromDataOrUrl("./models/minecraft_character.glb");
     if (isAndroid && window.AndroidBridge?.requestInitialConfig) {
       window.AndroidBridge.requestInitialConfig();
     } else {
@@ -314,7 +356,12 @@ class BattlePulseGame {
     document.getElementById("lbl-music").textContent = L.music;
     document.getElementById("lbl-theme").textContent = L.darkTheme;
     document.getElementById("lbl-silencer").textContent = L.silencer;
-    document.getElementById("lbl-upload-glb").textContent = L.uploadGlb;
+    const uploadLbl = document.getElementById("lbl-upload-skin");
+    if (uploadLbl) uploadLbl.textContent = L.uploadSkin;
+    const profileLbl = document.getElementById("lbl-profile-title");
+    if (profileLbl) profileLbl.textContent = L.profileTitle;
+    const usernameLbl = document.getElementById("lbl-username");
+    if (usernameLbl) usernameLbl.textContent = L.usernameLabel;
     document.getElementById("sb-title").textContent = L.scoreboard;
     document.getElementById("btn-who").textContent = L.founderQ;
     document.getElementById("founder-reply").textContent = L.founderA;
@@ -353,8 +400,55 @@ class BattlePulseGame {
     this.layoutEditor?.apply();
     this.syncLayoutSettingsUi();
     this.sound.setEnabled(this.config.soundEnabled);
+    this.updatePlayerNameUi();
     this.updateCharBadge();
     this.renderCharPicker();
+    this.renderSavedSkinsUI();
+  }
+
+  updatePlayerNameUi() {
+    const nameHud = document.getElementById("player-name-hud");
+    if (nameHud) nameHud.textContent = this.config.playerName;
+    const pauseInput = document.getElementById("input-username");
+    if (pauseInput && document.activeElement !== pauseInput) pauseInput.value = this.config.playerName;
+    const wlInput = document.getElementById("wl-username-input");
+    if (wlInput && document.activeElement !== wlInput) wlInput.value = this.config.playerName;
+    const userBadge = document.getElementById("wl-user-badge");
+    if (userBadge && this.webOnline?.user) userBadge.textContent = `● ${this.config.playerName}`;
+    if (this.localPlayerRig) {
+      this.localPlayerRig.updateHpBar(this.hp, this.config.playerName, this.config.playerTeam === "blue" ? "#29b6f6" : "#ff5252");
+    }
+  }
+
+  async savePlayerUsername(rawName, statusEl) {
+    const L = getLang(this.config.language);
+    const res = validateUsername(rawName);
+    if (!res.valid) {
+      if (statusEl) {
+        statusEl.textContent = L.nameInvalid;
+        statusEl.className = "wl-error";
+      }
+      this.showPrompt(L.nameInvalid, 2000);
+      return false;
+    }
+    this.config.playerName = res.value;
+    saveLocalPrefs({ playerName: res.value });
+    this.updatePlayerNameUi();
+    if (isAndroid && window.AndroidBridge?.saveDisplayName) {
+      window.AndroidBridge.saveDisplayName(res.value);
+    }
+    if (this.webOnline?.user && this.webOnline.updateDisplayName) {
+      this.webOnline.updateDisplayName(res.value).catch(() => {});
+    }
+    if (this.running && this.config.isOnline) {
+      this.syncOnlineState(true);
+    }
+    if (statusEl) {
+      statusEl.textContent = L.nameSaved;
+      statusEl.className = "skin-ok-text";
+    }
+    this.showPrompt(L.nameSaved, 1500);
+    return true;
   }
 
   syncLayoutSettingsUi() {
@@ -401,20 +495,26 @@ class BattlePulseGame {
 
   updateCharBadge() {
     const L = getLang(this.config.language);
-    document.getElementById("char-badge").textContent = L.chars[this.config.characterId] || this.config.characterId;
+    const activeSkin = this.config.characterId === "custom_skin" ? getActiveSkin() : null;
+    document.getElementById("char-badge").textContent = activeSkin
+      ? activeSkin.name
+      : (L.chars[this.config.characterId] || this.config.characterId);
   }
 
   renderCharPicker() {
     const L = getLang(this.config.language);
     const grid = document.getElementById("char-quick-grid");
+    if (!grid) return;
     grid.innerHTML = "";
-    ["voxel", "soldier", "robot", "striker", "custom_glb"].forEach((cid) => {
+    ["voxel", "custom_skin", "soldier", "robot", "striker"].forEach((cid) => {
       const btn = document.createElement("button");
       btn.className = "char-chip" + (this.config.characterId === cid ? " active" : "");
       btn.textContent = L.chars[cid] || cid;
       btn.onclick = () => {
         this.config.characterId = cid;
         saveLocalPrefs({ characterId: cid });
+        const wlChar = document.getElementById("wl-char");
+        if (wlChar) wlChar.value = cid;
         this.updateCharBadge();
         this.renderCharPicker();
         this.rebuildLocalPlayerRig();
@@ -424,6 +524,138 @@ class BattlePulseGame {
       };
       grid.appendChild(btn);
     });
+  }
+
+  renderSavedSkinsUI() {
+    const skins = getSavedSkins();
+    const activeId = getActiveSkinId();
+    ["saved-skins-grid", "wl-saved-skins-grid"].forEach((containerId) => {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = "";
+      if (skins.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "wl-hint";
+        empty.textContent = "لا توجد سكنات محفوظة بعد (القالب الأبيض جاهز)";
+        el.appendChild(empty);
+        return;
+      }
+      skins.forEach((s) => {
+        const card = document.createElement("div");
+        card.className = "skin-card" + (s.id === activeId && this.config.characterId === "custom_skin" ? " active" : "");
+        const img = document.createElement("img");
+        img.src = s.thumbUrl || s.dataUrl;
+        img.alt = s.name;
+        img.className = "skin-thumb";
+        const name = document.createElement("span");
+        name.className = "skin-name";
+        name.textContent = s.name;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "skin-del-btn";
+        del.textContent = "✕";
+        del.onclick = (ev) => {
+          ev.stopPropagation();
+          const left = deleteSkinEntry(s.id);
+          if (left.length === 0 && this.config.characterId === "custom_skin") {
+            this.config.characterId = "voxel";
+            saveLocalPrefs({ characterId: "voxel" });
+          }
+          if (isAndroid && window.AndroidBridge?.deleteSkin) {
+            window.AndroidBridge.deleteSkin(s.id);
+          }
+          this.updateCharBadge();
+          this.renderCharPicker();
+          this.renderSavedSkinsUI();
+          if (this.running) this.rebuildLocalPlayerRig();
+        };
+        card.onclick = () => {
+          setActiveSkinId(s.id);
+          this.config.characterId = "custom_skin";
+          saveLocalPrefs({ characterId: "custom_skin" });
+          const wlChar = document.getElementById("wl-char");
+          if (wlChar) wlChar.value = "custom_skin";
+          if (isAndroid && window.AndroidBridge?.selectActiveSkin) {
+            window.AndroidBridge.selectActiveSkin(s.id);
+          }
+          this.updateCharBadge();
+          this.renderCharPicker();
+          this.renderSavedSkinsUI();
+          if (this.running) this.rebuildLocalPlayerRig();
+          this.showPrompt(`✓ ${s.name}`, 1200);
+        };
+        card.append(img, name, del);
+        el.appendChild(card);
+      });
+    });
+  }
+
+  async handleSkinFileUpload(file, prefix) {
+    if (!file) return;
+    if (!file.type.includes("png") && !file.name.toLowerCase().endsWith(".png")) {
+      this.showPrompt("يرجى رفع صورة PNG فقط", 2000);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || "");
+      const info = await analyzeSkinDataUrl(dataUrl);
+      if (!info) {
+        this.showPrompt("تعذّر قراءة صورة السكن", 2000);
+        return;
+      }
+      this.pendingSkin = {
+        dataUrl,
+        thumbUrl: info.thumbUrl,
+        width: info.width,
+        height: info.height,
+        isLegacy: info.isLegacy,
+        hasOuterLayer: info.hasOuterLayer,
+        defaultName: file.name.replace(/\.png$/i, "").slice(0, 20) || "Skin",
+      };
+      const wrap = document.getElementById(`${prefix}-skin-preview-wrap`);
+      const canvas = document.getElementById(`${prefix}-skin-preview-canvas`);
+      const meta = document.getElementById(`${prefix}-skin-meta`);
+      const nameInput = document.getElementById(`${prefix}-skin-name`);
+      if (wrap) wrap.classList.remove("hidden");
+      if (canvas) renderSkinPreview2D(canvas, info.img, info.isLegacy);
+      if (meta) {
+        const layers = info.hasOuterLayer ? " + طبقة خارجية" : "";
+        meta.textContent = `${info.formatLabel}${layers}`;
+      }
+      if (nameInput) nameInput.value = this.pendingSkin.defaultName;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  confirmPendingSkin(prefix) {
+    if (!this.pendingSkin) return;
+    const nameInput = document.getElementById(`${prefix}-skin-name`);
+    const skinName = (nameInput?.value || this.pendingSkin.defaultName || "Skin").trim().slice(0, 20);
+    const entry = saveSkinEntry({
+      name: skinName,
+      dataUrl: this.pendingSkin.dataUrl,
+      thumbUrl: this.pendingSkin.thumbUrl,
+      isLegacy: this.pendingSkin.isLegacy,
+      hasOuterLayer: this.pendingSkin.hasOuterLayer,
+      width: this.pendingSkin.width,
+      height: this.pendingSkin.height,
+    });
+    this.config.characterId = "custom_skin";
+    saveLocalPrefs({ characterId: "custom_skin" });
+    const wlChar = document.getElementById("wl-char");
+    if (wlChar) wlChar.value = "custom_skin";
+    if (isAndroid && window.AndroidBridge?.saveSkinFromWeb) {
+      window.AndroidBridge.saveSkinFromWeb(entry.id, entry.name, entry.dataUrl, entry.thumbUrl);
+    }
+    const wrap = document.getElementById(`${prefix}-skin-preview-wrap`);
+    if (wrap) wrap.classList.add("hidden");
+    this.pendingSkin = null;
+    this.updateCharBadge();
+    this.renderCharPicker();
+    this.renderSavedSkinsUI();
+    if (this.running) this.rebuildLocalPlayerRig();
+    this.showPrompt(`✓ ${entry.name} (${getSavedSkins().length}/${MAX_SAVED_SKINS})`, 1800);
   }
 
   clearSceneObjects() {
@@ -442,6 +674,8 @@ class BattlePulseGame {
     this.tracers = [];
     this.explosions.forEach((e) => this.scene.remove(e.mesh));
     this.explosions = [];
+    this.dustPuffs.forEach((d) => this.scene.remove(d.mesh));
+    this.dustPuffs = [];
   }
 
   async startMatch() {
@@ -890,11 +1124,56 @@ class BattlePulseGame {
     this.updateHud();
   }
 
-  checkWallCollision(pos, radius = 0.55) {
+  // Spawn subtle dust puff ring on jump / landing
+  spawnDustPuff(x, y, z, scale = 1.0) {
+    const geo = new THREE.RingGeometry(0.18, 0.42, 12);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xdce6f2,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y + 0.04, z);
+    mesh.scale.setScalar(scale * 0.6);
+    this.scene.add(mesh);
+    this.dustPuffs.push({ mesh, life: 0.28, maxLife: 0.28, scale });
+  }
+
+  tryJump() {
+    if (!this.running || this.paused || !this.grounded) return;
+    this.playerVel.y = PHYSICS.JUMP_VELOCITY;
+    this.grounded = false;
+    this.crouching = false;
+    this.slidingTimer = 0;
+    this.sound.playJump?.();
+    const eyeH = 1.65;
+    this.spawnDustPuff(this.playerPos.x, Math.max(0, this.playerPos.y - eyeH), this.playerPos.z, 0.85);
+  }
+
+  computeGroundY(x, z, feetY, radius = PHYSICS.PLAYER_RADIUS) {
+    let groundY = 0;
+    if (!this.mapData?.colliders) return groundY;
+    const minX = x - radius;
+    const maxX = x + radius;
+    const minZ = z - radius;
+    const maxZ = z + radius;
+    for (const box of this.mapData.colliders) {
+      if (maxX > box.min.x && minX < box.max.x && maxZ > box.min.z && minZ < box.max.z) {
+        if (box.max.y <= feetY + PHYSICS.STEP_HEIGHT + 0.08 && box.max.y > groundY && box.max.y <= 3.6) {
+          groundY = box.max.y;
+        }
+      }
+    }
+    return groundY;
+  }
+
+  checkWallCollision(pos, radius = PHYSICS.PLAYER_RADIUS, feetY = 0) {
     if (!this.mapData) return false;
     const pBox = new THREE.Box3(
-      new THREE.Vector3(pos.x - radius, 0.2, pos.z - radius),
-      new THREE.Vector3(pos.x + radius, 1.7, pos.z + radius)
+      new THREE.Vector3(pos.x - radius, feetY + PHYSICS.STEP_HEIGHT + 0.05, pos.z - radius),
+      new THREE.Vector3(pos.x + radius, feetY + 1.72, pos.z + radius)
     );
     return this.mapData.colliders.some((box) => box.intersectsBox(pBox));
   }
@@ -949,43 +1228,65 @@ class BattlePulseGame {
     const sprintBtn = document.getElementById("btn-sprint");
     if (sprintBtn) sprintBtn.classList.toggle("active", this.sprintLocked);
 
-    const maxSpeed = this.slidingTimer > 0 ? 13.8 : this.crouching ? 4.9 : sprinting ? 10.2 : 7.0;
+    const maxSpeed = this.slidingTimer > 0 ? PHYSICS.SLIDE_SPEED : this.crouching ? 4.9 : sprinting ? 10.2 : 7.0;
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
     const desiredVx = (-sinY * fwd + cosY * strafe) * maxSpeed;
     const desiredVz = (-cosY * fwd - sinY * strafe) * maxSpeed;
 
-    // Smooth acceleration / deceleration velocity blending
-    const accel = inputLen > 0.05 ? 14 : 11;
+    // Realistic Ground vs Air acceleration & friction (identical Mobile & Desktop)
+    const accel = this.grounded
+      ? (inputLen > 0.05 ? PHYSICS.GROUND_ACCEL : PHYSICS.GROUND_FRICTION)
+      : (inputLen > 0.05 ? PHYSICS.AIR_ACCEL : PHYSICS.AIR_FRICTION);
     const blend = Math.min(1, dt * accel);
     this.moveVel.x += (desiredVx - this.moveVel.x) * blend;
     this.moveVel.y += (desiredVz - this.moveVel.y) * blend;
 
     const moveX = this.moveVel.x * dt;
     const moveZ = this.moveVel.y * dt;
+    const eyeH = this.crouching || this.slidingTimer > 0 ? 1.05 : 1.65;
+    const feetY = Math.max(0, this.playerPos.y - eyeH);
 
     const nextX = this.playerPos.clone();
     nextX.x += moveX;
-    if (!this.checkWallCollision(nextX)) this.playerPos.x = nextX.x;
-    else this.moveVel.x *= 0.2;
+    if (!this.checkWallCollision(nextX, PHYSICS.PLAYER_RADIUS, feetY)) {
+      this.playerPos.x = nextX.x;
+    } else {
+      this.moveVel.x *= 0.12;
+    }
 
     const nextZ = this.playerPos.clone();
     nextZ.z += moveZ;
-    if (!this.checkWallCollision(nextZ)) this.playerPos.z = nextZ.z;
-    else this.moveVel.y *= 0.2;
+    if (!this.checkWallCollision(nextZ, PHYSICS.PLAYER_RADIUS, feetY)) {
+      this.playerPos.z = nextZ.z;
+    } else {
+      this.moveVel.y *= 0.12;
+    }
 
-    // Gravity & Jump
-    const eyeH = this.crouching || this.slidingTimer > 0 ? 1.05 : 1.65;
-    this.playerVel.y -= 24 * dt;
+    // Gravity, Single Jump, Step-up & Cover-top landing
+    const wasGrounded = this.grounded;
+    const prevVy = this.playerVel.y;
+    const groundY = this.computeGroundY(this.playerPos.x, this.playerPos.z, feetY);
+    const targetEyeY = groundY + eyeH;
+
+    this.playerVel.y -= PHYSICS.GRAVITY * dt;
     this.playerPos.y += this.playerVel.y * dt;
-    if (this.playerPos.y <= eyeH) {
-      this.playerPos.y = eyeH;
+    if (this.playerPos.y <= targetEyeY) {
+      this.playerPos.y = targetEyeY;
       this.playerVel.y = 0;
       this.grounded = true;
+      if (!wasGrounded && prevVy < -3.5) {
+        this.sound.playLand?.();
+        this.landingDip = Math.min(0.24, Math.abs(prevVy) * 0.02);
+        this.spawnDustPuff(this.playerPos.x, groundY, this.playerPos.z, 1.25);
+      }
+    } else if (this.playerPos.y > targetEyeY + 0.12) {
+      this.grounded = false;
     }
 
     if (this.slidingTimer > 0) this.slidingTimer -= dt;
+    this.landingDip *= Math.max(0, 1 - dt * 10);
 
     // Recoil recovery
     this.recoilPitch *= 0.84;
@@ -1013,20 +1314,20 @@ class BattlePulseGame {
     const desiredCam = this.config.cameraMode === "tpp" ? 1 : 0;
     this.camTransition += (desiredCam - this.camTransition) * Math.min(1, dt * 10);
 
-    const fpsPos = new THREE.Vector3(this.playerPos.x + shakeX, this.playerPos.y + bob + shakeY, this.playerPos.z);
+    const fpsPos = new THREE.Vector3(this.playerPos.x + shakeX, this.playerPos.y + bob - this.landingDip + shakeY, this.playerPos.z);
 
     // Over-the-right-shoulder TPP camera with wall collision pullback
     const backDist = 3.45;
     const rightOffset = 0.66;
     const tppIdeal = new THREE.Vector3(
       this.playerPos.x + sinY * backDist + cosY * rightOffset,
-      Math.max(1.2, this.playerPos.y + 0.55 - finalPitch * 1.15),
+      Math.max(1.2, this.playerPos.y + 0.55 - finalPitch * 1.15 - this.landingDip),
       this.playerPos.z + cosY * backDist - sinY * rightOffset
     );
     if (this.camTransition > 0.02 && this.mapData) {
       for (let s = 1; s >= 0.25; s -= 0.15) {
         const probe = fpsPos.clone().lerp(tppIdeal, s);
-        if (!this.checkWallCollision(probe, 0.28)) {
+        if (!this.checkWallCollision(probe, 0.28, 0)) {
           tppIdeal.copy(probe);
           break;
         }
@@ -1048,14 +1349,16 @@ class BattlePulseGame {
       this.charFacingYaw = this.lerpAngle(this.charFacingYaw, moveYaw, Math.min(1, dt * 11));
     }
 
-    // Local Player 3D/2D/GLB Rig visible in TPP, hidden in FPS
+    // Local Player 3D/2D Rig visible in TPP, hidden in FPS
     if (this.localPlayerRig) {
       const showBody = this.camTransition > 0.12;
       this.localPlayerRig.group.visible = showBody;
       if (showBody) {
         this.localPlayerRig.group.position.set(this.playerPos.x, Math.max(0, this.playerPos.y - eyeH), this.playerPos.z);
         this.localPlayerRig.group.rotation.y = this.charFacingYaw;
-        const pState = isFiring ? "shoot" : moving ? (sprinting ? "run" : "walk") : "idle";
+        const pState = !this.grounded
+          ? (this.playerVel.y > 0.3 ? "jump" : "fall")
+          : isFiring ? "shoot" : moving ? (sprinting ? "run" : "walk") : "idle";
         this.localPlayerRig.animate(dt, pState, this.animPhase);
         this.localPlayerRig.updateHpBar(this.hp, this.config.playerName, this.config.playerTeam === "blue" ? "#29b6f6" : "#ff5252");
       }
@@ -1443,6 +1746,19 @@ class BattlePulseGame {
         this.explosions.splice(i, 1);
       }
     }
+
+    // Jump / Landing Dust Puffs
+    for (let i = this.dustPuffs.length - 1; i >= 0; i--) {
+      const d = this.dustPuffs[i];
+      d.life -= dt;
+      const pct = 1 - Math.max(0, d.life / d.maxLife);
+      d.mesh.scale.setScalar(d.scale * (0.6 + pct * 2.1));
+      d.mesh.material.opacity = 0.48 * (1 - pct);
+      if (d.life <= 0) {
+        this.scene.remove(d.mesh);
+        this.dustPuffs.splice(i, 1);
+      }
+    }
   }
 
   drawMinimap() {
@@ -1643,9 +1959,9 @@ class BattlePulseGame {
     // Desktop keyboard
     window.addEventListener("keydown", (e) => {
       this.keys[e.code] = true;
-      if (e.code === "Space" && this.grounded && this.running && !this.paused) {
-        this.playerVel.y = 8.4;
-        this.grounded = false;
+      if (e.code === "Space" && this.running && !this.paused && document.activeElement?.tagName !== "INPUT") {
+        e.preventDefault();
+        this.tryJump();
       }
       if (e.code === "ControlLeft" || e.code === "KeyC") {
         this.crouching = !this.crouching;
@@ -1869,9 +2185,11 @@ class BattlePulseGame {
       this.adsActive = !this.adsActive;
       document.getElementById("scope-overlay").classList.toggle("hidden", !(this.adsActive && WEAPONS[this.curWeaponIdx].id === "sniper"));
     };
-    document.getElementById("btn-jump").onclick = () => {
-      if (this.grounded) { this.playerVel.y = 8.4; this.grounded = false; }
-    };
+    document.getElementById("btn-jump").onclick = () => this.tryJump();
+    document.getElementById("btn-jump").addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      this.tryJump();
+    }, { passive: false });
     document.getElementById("btn-crouch").onclick = () => {
       this.crouching = !this.crouching;
       if (Math.hypot(this.moveVel.x, this.moveVel.y) > 4.2) this.slidingTimer = 0.58;
@@ -2033,31 +2351,43 @@ class BattlePulseGame {
       };
     }
 
-    // File GLB upload inside Pause & Web Lobby
-    const handleGlbFile = async (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      const buf = await f.arrayBuffer();
-      const ok = await loadCustomGlbFromBuffer(buf);
-      if (ok) {
-        this.config.characterId = "custom_glb";
-        saveLocalPrefs({ characterId: "custom_glb" });
-        const wlChar = document.getElementById("wl-char");
-        if (wlChar) wlChar.value = "custom_glb";
-        this.updateCharBadge();
-        this.renderCharPicker();
-        if (this.running) this.rebuildLocalPlayerRig();
-        const info = getLastGlbAnimationInfo();
-        const animLabel = info.hasLocomotionClip
-          ? "مشي/جري مدمج"
-          : "مشي/جري تلقائي";
-        this.showPrompt(`GLB ✓ ${f.name} (${animLabel})`, 2600);
-        const wlStatus = document.getElementById("wl-glb-status");
-        if (wlStatus) wlStatus.textContent = `✓ ${f.name} — ${animLabel}`;
-      }
-    };
-    document.getElementById("file-glb-input").onchange = handleGlbFile;
-    document.getElementById("wl-glb-input").onchange = handleGlbFile;
+    // Username Profile Save (Pause modal + Web Lobby)
+    const savePauseName = document.getElementById("btn-save-username");
+    if (savePauseName) {
+      savePauseName.onclick = () => {
+        this.savePlayerUsername(
+          document.getElementById("input-username")?.value,
+          document.getElementById("username-status")
+        );
+      };
+    }
+    const saveWlName = document.getElementById("wl-save-username");
+    if (saveWlName) {
+      saveWlName.onclick = () => {
+        this.savePlayerUsername(
+          document.getElementById("wl-username-input")?.value,
+          document.getElementById("wl-username-status")
+        );
+      };
+    }
+
+    // Minecraft PNG Skin Upload, Preview & Confirm (Pause modal + Web Lobby)
+    const pauseSkinInput = document.getElementById("file-skin-input");
+    if (pauseSkinInput) {
+      pauseSkinInput.onchange = (e) => this.handleSkinFileUpload(e.target.files?.[0], "pause");
+    }
+    const pauseConfirmSkin = document.getElementById("pause-skin-confirm");
+    if (pauseConfirmSkin) {
+      pauseConfirmSkin.onclick = () => this.confirmPendingSkin("pause");
+    }
+    const wlSkinInput = document.getElementById("wl-skin-input");
+    if (wlSkinInput) {
+      wlSkinInput.onchange = (e) => this.handleSkinFileUpload(e.target.files?.[0], "wl");
+    }
+    const wlConfirmSkin = document.getElementById("wl-skin-confirm");
+    if (wlConfirmSkin) {
+      wlConfirmSkin.onclick = () => this.confirmPendingSkin("wl");
+    }
 
     // Standalone Web Lobby start
     document.getElementById("wl-start").onclick = () => {

@@ -78,7 +78,7 @@ class GameRepository(
                     "matchesPlayed" to 0L,
                     "headshots" to 0L,
                     "unlockedWeapons" to listOf("pistol", "rifle", "smg", "sniper", "launcher"),
-                    "unlockedCharacters" to listOf("voxel", "soldier", "robot", "striker", "custom_glb"),
+                    "unlockedCharacters" to listOf("voxel", "soldier", "robot", "striker", "custom_skin"),
                     "language" to "ar",
                     "quality" to "medium",
                     "sensitivity" to 1.0,
@@ -358,6 +358,25 @@ class GameRepository(
             db.collection("rooms").document(roomCode).update(
                 mapOf(
                     "roster.$uid.characterId" to characterId,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMyDisplayNameInRoom(roomCode: String, displayName: String): Result<Unit> {
+        val path = "rooms/$roomCode"
+        return try {
+            val uid = requireUserId()
+            db.collection("rooms").document(roomCode).update(
+                mapOf(
+                    "roster.$uid.name" to displayName.take(20),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()

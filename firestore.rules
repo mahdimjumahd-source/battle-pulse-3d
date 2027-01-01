@@ -31,7 +31,7 @@ service cloud.firestore {
     }
 
     function isValidCharacter(c) {
-      return c in ['voxel', 'soldier', 'robot', 'striker', 'custom_glb'];
+      return c in ['voxel', 'soldier', 'robot', 'striker', 'custom_skin'];
     }
 
     function isValidPlayerProfile(data) {

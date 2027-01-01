@@ -1,9 +1,20 @@
 package com.example.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.Rect
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,10 +26,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -26,48 +39,112 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.GameCatalog
 import com.example.data.Localization
 import com.example.data.PlayerProfile
-import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.TacticalEmerald
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.util.Base64
 
 @Composable
 fun CharactersTab(
     profile: PlayerProfile,
-    hasCustomGlb: Boolean,
+    savedSkins: List<SavedSkinItem>,
+    activeSkinId: String,
     onSelectCharacter: (String) -> Unit,
     onUpdateSettings: (Map<String, Any>) -> Unit,
-    onImportGlb: (android.content.Context, android.net.Uri) -> Unit,
+    onImportSkin: (android.content.Context, Uri, String) -> Unit,
+    onSelectSkin: (String) -> Unit,
+    onDeleteSkin: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lang = profile.language
 
-    val glbLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+    var pendingUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingName by remember { mutableStateOf("") }
+    var pendingPreviewBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingMeta by remember { mutableStateOf("") }
+
+    // Zero-permission Android Photo Picker (Google Play compliant)
+    val skinPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) onImportGlb(context, uri)
+        if (uri != null) {
+            pendingUri = uri
+            pendingName = "Skin ${savedSkins.size + 1}"
+        }
+    }
+
+    LaunchedEffect(pendingUri) {
+        val uri = pendingUri
+        if (uri == null) {
+            pendingPreviewBmp = null
+            pendingMeta = ""
+            return@LaunchedEffect
+        }
+        withContext(Dispatchers.IO) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp != null) {
+                        val isLegacy = bmp.height <= bmp.width / 2 + 1
+                        val out = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+                        val c = Canvas(out)
+                        c.drawColor(AndroidColor.parseColor("#0E1726"))
+                        val sc = (bmp.width / 64f).coerceAtLeast(1f)
+                        val p = Paint().apply { isFilterBitmap = false }
+                        val headSrc = Rect(
+                            (8 * sc).toInt(), (8 * sc).toInt(),
+                            (16 * sc).toInt().coerceAtMost(bmp.width),
+                            (16 * sc).toInt().coerceAtMost(bmp.height),
+                        )
+                        c.drawBitmap(bmp, headSrc, Rect(12, 12, 116, 116), p)
+                        if ((48 * sc).toInt() <= bmp.width && (16 * sc).toInt() <= bmp.height) {
+                            val hatSrc = Rect((40 * sc).toInt(), (8 * sc).toInt(), (48 * sc).toInt(), (16 * sc).toInt())
+                            c.drawBitmap(bmp, hatSrc, Rect(4, 4, 124, 124), p)
+                        }
+                        val fmt = if (isLegacy) "${bmp.width}×${bmp.height} (Legacy)" else if (bmp.width > 64) "${bmp.width}×${bmp.height} (HD)" else "${bmp.width}×${bmp.height}"
+                        bmp.recycle()
+                        pendingPreviewBmp = out
+                        pendingMeta = fmt
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     LazyColumn(
@@ -76,7 +153,7 @@ fun CharactersTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = Localization.t(lang, "switch_char"),
                     style = MaterialTheme.typography.headlineMedium,
@@ -95,37 +172,174 @@ fun CharactersTab(
                         modifier = Modifier.testTag("char_render_2d_chip"),
                     )
                 }
+
+                // Minecraft White Template + PNG Skin Uploader & Saved Skins (up to 5)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = AmberGold.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.55f)),
+                    color = CyanPulse.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = if (hasCustomGlb) Localization.t(lang, "glb_loaded")
-                            else Localization.t(lang, "glb_not_loaded"),
+                            text = if (savedSkins.isNotEmpty()) Localization.t(lang, "skin_loaded")
+                            else Localization.t(lang, "skin_not_loaded"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Button(
-                            onClick = { glbLauncher.launch(arrayOf("model/gltf-binary", "application/octet-stream", "*/*")) },
+                            onClick = {
+                                skinPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AmberGold,
+                                containerColor = CyanPulse,
                                 contentColor = ObsidianBg,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("import_glb_button"),
+                                .testTag("import_skin_button"),
                         ) {
                             Icon(Icons.Rounded.UploadFile, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(Localization.t(lang, "import_glb"), fontWeight = FontWeight.Bold)
+                            Text(Localization.t(lang, "import_skin"), fontWeight = FontWeight.Bold)
+                        }
+
+                        // Preview & Confirm Card
+                        if (pendingUri != null && pendingPreviewBmp != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, CyanPulse),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Image(
+                                        bitmap = pendingPreviewBmp!!.asImageBitmap(),
+                                        contentDescription = "Skin preview",
+                                        filterQuality = FilterQuality.None,
+                                        modifier = Modifier
+                                            .size(88.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                    )
+                                    if (pendingMeta.isNotBlank()) {
+                                        Text(
+                                            pendingMeta,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = CyanPulse,
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = pendingName,
+                                        onValueChange = { if (it.length <= 20) pendingName = it },
+                                        label = { Text(Localization.t(lang, "skin_name_label")) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { pendingUri = null },
+                                            modifier = Modifier.weight(1f).height(48.dp),
+                                        ) {
+                                            Text("✕")
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val uriToSave = pendingUri ?: return@Button
+                                                onImportSkin(context, uriToSave, pendingName)
+                                                pendingUri = null
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = TacticalEmerald,
+                                                contentColor = ObsidianBg,
+                                            ),
+                                            modifier = Modifier.weight(2f).height(48.dp).testTag("confirm_skin_button"),
+                                        ) {
+                                            Text(Localization.t(lang, "save_skin_btn"), fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Saved Skins Carousel (up to 5)
+                        if (savedSkins.isNotEmpty()) {
+                            Text(
+                                text = "${Localization.t(lang, "saved_skins_label")} (${savedSkins.size}/5)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(savedSkins, key = { it.id }) { skin ->
+                                    val isCurrent = skin.id == activeSkinId && profile.selectedCharacter == "custom_skin"
+                                    val thumbBmp = remember(skin.thumbUrl) {
+                                        try {
+                                            val b64 = skin.thumbUrl.substringAfter("base64,", "")
+                                            val bytes = Base64.decode(b64, Base64.DEFAULT)
+                                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isCurrent) CyanPulse.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(if (isCurrent) 2.dp else 1.dp, if (isCurrent) CyanPulse else MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier
+                                            .width(96.dp)
+                                            .clickable { onSelectSkin(skin.id) }
+                                            .testTag("saved_skin_${skin.id}"),
+                                    ) {
+                                        Box {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                if (thumbBmp != null) {
+                                                    Image(
+                                                        bitmap = thumbBmp,
+                                                        contentDescription = skin.name,
+                                                        filterQuality = FilterQuality.None,
+                                                        modifier = Modifier
+                                                            .size(52.dp)
+                                                            .clip(RoundedCornerShape(8.dp)),
+                                                    )
+                                                }
+                                                Text(
+                                                    text = skin.name,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onDeleteSkin(skin.id) },
+                                                modifier = Modifier.align(Alignment.TopEnd),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Delete skin",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -217,7 +431,7 @@ fun CharactersTab(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp),
+                                    .height(48.dp),
                             ) {
                                 Text(Localization.t(lang, "equipped"), color = TacticalEmerald)
                             }

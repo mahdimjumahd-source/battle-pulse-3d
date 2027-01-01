@@ -104,7 +104,8 @@
           <div class="bar-track"><div id="hp-bar" class="bar-fill hp-fill" style="width:100%"></div></div>
           <div class="bar-track armor-track"><div id="armor-bar" class="bar-fill armor-fill" style="width:100%"></div></div>
           <div class="hud-subrow">
-            <span id="char-badge">مقاتل ماين كرفت</span>
+            <span id="player-name-hud">Mahdi</span>
+            <span id="char-badge">قالب ماين كرفت الأبيض</span>
             <span id="kd-mini">0 / 0</span>
           </div>
         </div>
@@ -191,6 +192,16 @@
           <button id="btn-exit" class="danger-btn">القائمة الرئيسية</button>
         </div>
 
+        <div class="modal-section" id="profile-section">
+          <strong id="lbl-profile-title">الملف الشخصي</strong>
+          <div class="profile-edit-row">
+            <span id="lbl-username">الاسم</span>
+            <input id="input-username" class="profile-input" type="text" maxlength="20" placeholder="اسم اللاعب (1–20)" />
+            <button id="btn-save-username" class="primary-btn wl-mini-btn" type="button">حفظ</button>
+          </div>
+          <div id="username-status" class="wl-hint"></div>
+        </div>
+
         <div class="modal-section">
           <label class="ctrl-row">
             <span id="lbl-lang">اللغة</span>
@@ -223,7 +234,7 @@
           <label class="ctrl-row">
             <span id="lbl-render-style">عرض الشخصيات</span>
             <select id="select-render-style">
-              <option value="3d">3D / GLB</option>
+              <option value="3d">3D</option>
               <option value="2d">2D Sprites</option>
             </select>
           </label>
@@ -296,10 +307,20 @@
 
         <div class="modal-section char-quick-section hidden" id="char-picker-panel">
           <div class="char-quick-grid" id="char-quick-grid"></div>
-          <label class="upload-glb-btn">
-            <span id="lbl-upload-glb">استيراد مجسم (.GLB)</span>
-            <input id="file-glb-input" type="file" accept=".glb,.gltf" hidden />
+          <label class="upload-skin-btn">
+            <span id="lbl-upload-skin">رفع صورة سكن ماين كرفت (PNG)</span>
+            <input id="file-skin-input" type="file" accept="image/png" hidden />
           </label>
+          <div id="pause-skin-preview-wrap" class="skin-preview-box hidden">
+            <canvas id="pause-skin-preview-canvas" width="220" height="160"></canvas>
+            <div id="pause-skin-meta" class="wl-hint"></div>
+            <div class="profile-edit-row">
+              <input id="pause-skin-name" class="profile-input" type="text" maxlength="20" placeholder="اسم السكن" />
+              <button id="pause-skin-confirm" class="primary-btn wl-mini-btn" type="button">حفظ السكن</button>
+            </div>
+          </div>
+          <div class="wl-hint">السكنات المحفوظة (حتى 5):</div>
+          <div id="saved-skins-grid" class="saved-skins-grid"></div>
         </div>
 
         <div class="modal-footer-about">
@@ -326,7 +347,13 @@
     <div id="web-lobby" class="modal-backdrop hidden">
       <div class="modal-card web-lobby-card">
         <h1 id="wl-title">نبض المعركة — Battle Pulse 3D</h1>
-        <p id="wl-sub">نسخة الويب المستقلة • Three.js + GLTFLoader</p>
+        <p id="wl-sub">نسخة الويب المستقلة • قالب ماين كرفت الأبيض + سكنات PNG</p>
+        <div class="profile-edit-row">
+          <span>الاسم</span>
+          <input id="wl-username-input" class="profile-input" type="text" maxlength="20" placeholder="اسم اللاعب (1–20)" />
+          <button id="wl-save-username" class="primary-btn wl-mini-btn" type="button">حفظ</button>
+        </div>
+        <div id="wl-username-status" class="wl-hint"></div>
         <div class="wl-grid">
           <label><span id="wl-map-lbl">الخريطة</span>
             <select id="wl-map">
@@ -345,11 +372,11 @@
           </label>
           <label><span id="wl-char-lbl">الشخصية</span>
             <select id="wl-char">
-              <option value="voxel">مقاتل ماين كرفت (Voxel/GLB)</option>
+              <option value="voxel">قالب ماين كرفت الأبيض</option>
+              <option value="custom_skin">سكني المخصص (PNG)</option>
               <option value="soldier">الجندي التكتيكي (Soldier)</option>
               <option value="robot">الأندرويد الآلي (Robot)</option>
               <option value="striker">المقاتل السريع (Striker)</option>
-              <option value="custom_glb">مجسم GLB مخصص</option>
             </select>
           </label>
           <label><span id="wl-cam-lbl">المنظور</span>
@@ -360,7 +387,7 @@
           </label>
           <label><span id="wl-render-lbl">العرض</span>
             <select id="wl-render-style">
-              <option value="3d">3D / GLB</option>
+              <option value="3d">3D</option>
               <option value="2d">2D Sprites</option>
             </select>
           </label>
@@ -397,10 +424,19 @@
             </select>
           </label>
         </div>
-        <label class="upload-glb-btn">
-          <span>استيراد مجسم ماين كرفت (.GLB)</span>
-          <input id="wl-glb-input" type="file" accept=".glb,.gltf" hidden />
+        <label class="upload-skin-btn">
+          <span>رفع صورة سكن ماين كرفت (PNG)</span>
+          <input id="wl-skin-input" type="file" accept="image/png" hidden />
         </label>
+        <div id="wl-skin-preview-wrap" class="skin-preview-box hidden">
+          <canvas id="wl-skin-preview-canvas" width="220" height="160"></canvas>
+          <div id="wl-skin-meta" class="wl-hint"></div>
+          <div class="profile-edit-row">
+            <input id="wl-skin-name" class="profile-input" type="text" maxlength="20" placeholder="اسم السكن" />
+            <button id="wl-skin-confirm" class="primary-btn wl-mini-btn" type="button">حفظ السكن</button>
+          </div>
+        </div>
+        <div id="wl-saved-skins-grid" class="saved-skins-grid"></div>
         <button id="wl-start" class="primary-btn">بدء اللعب الآن</button>
         <div class="modal-footer-about">صنع بواسطة Mahdi • <a href="https://www.youtube.com/@mhdy_m7006" target="_blank" rel="noopener">YouTube</a></div>
       </div>

@@ -427,7 +427,7 @@ private fun TeamRosterColumn(
                     Column {
                         Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            Localization.t(lang, "char_${if (p.characterId == "custom_glb") "custom" else p.characterId}_name"),
+                            Localization.t(lang, "char_${if (p.characterId == "custom_skin") "custom" else p.characterId}_name"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
